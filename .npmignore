@@ -1,0 +1,7 @@
+# keep the package clean: bytecode caches are build noise, not deliverables
+__pycache__/
+*.pyc
+*.pyo
+*.tgz
+_work/
+figs/
