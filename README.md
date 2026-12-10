@@ -38,18 +38,16 @@ From GitHub:
 dsh plugin --profile <your-profile> add github:Naruto-q/render-structure-ase-vesta
 ```
 
-From npm:
+From the release tarball (npm installs it globally, then the plugin manager
+finds the package by name):
 
 ```bash
-npm install -g render-structure-ase-vesta
+npm install -g https://github.com/Naruto-q/render-structure-ase-vesta/releases/download/v1.1.0/render-structure-ase-vesta-1.1.0.tgz
 dsh plugin --profile <your-profile> add render-structure-ase-vesta
 ```
 
-From a release tarball:
-
-```bash
-dsh plugin --profile <your-profile> add ./render-structure-ase-vesta-1.1.0.tgz
-```
+For plugin development, point the plugin manager at a local checkout if your
+DSH build supports local paths.
 
 After the next start, the skill is available as `render-structure-ase-vesta`.
 
