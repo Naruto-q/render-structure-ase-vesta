@@ -1,4 +1,6 @@
-# structure-figures
+# Structure Rendering by ASE or VESTA
+
+`render-structure-ase-vesta`
 
 A reusable skill for publication-quality crystal/surface/adsorption structure
 figures, with two rendering backends:

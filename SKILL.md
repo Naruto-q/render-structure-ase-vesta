@@ -1,10 +1,15 @@
 ---
-name: structure-figures
-description: Use when rendering publication-quality crystal, surface, slab, or adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style) — top view along c, side view along a or b, white background, optional bond-length callouts, and multi-panel composites with English captions.
+name: render-structure-ase-vesta
+description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional bond-length callouts, and multi-panel composites with English captions.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
+metadata:
+  title: "Structure Rendering by ASE or VESTA"
+  engines: "ASE + POV-Ray; VESTA 3.5.x"
 ---
 
-# structure-figures
+# Structure Rendering by ASE or VESTA
+
+`render-structure-ase-vesta` — publication-quality structure figures with two backends.
 
 Two independent renderers are provided. Pick one before starting; do not mix
 styles inside a single figure.
