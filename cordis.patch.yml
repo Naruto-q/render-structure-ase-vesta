@@ -1,0 +1,11 @@
+# render-structure-ase-vesta bundle patch.
+#
+# index.js does the machine-specific work at runtime: it syncs
+# skills/render-structure-ase-vesta into the user skill library
+# (~/.agents/skills by default, or config.skillDir). There is no MCP server
+# and no absolute path in this patch, so it is portable.
+- insert:
+    - id: render-structure-ase-vesta
+      name: render-structure-ase-vesta
+      config:
+        {}

@@ -1,0 +1,38 @@
+{
+  "name": "render-structure-ase-vesta",
+  "version": "1.1.0",
+  "description": "DSH plugin: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style)",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "dsh",
+    "skill",
+    "ase",
+    "povray",
+    "vesta",
+    "materials-science",
+    "computational-chemistry",
+    "structure-visualization"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

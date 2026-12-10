@@ -1,5 +1,6 @@
 ---
 name: render-structure-ase-vesta
+x-version: 1
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional bond-length callouts, and multi-panel composites with English captions.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -8,6 +9,10 @@ metadata:
 ---
 
 # Structure Rendering by ASE or VESTA
+
+> Ships as the **`render-structure-ase-vesta` DSH plugin** (DeepSeek Harness).
+> The same `skills/render-structure-ase-vesta` folder also works as a plain
+> skill in other agents.
 
 `render-structure-ase-vesta` — publication-quality structure figures with two backends.
 
