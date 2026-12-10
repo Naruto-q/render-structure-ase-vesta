@@ -69,6 +69,10 @@ assembles them into a two-row figure: panels lettered (a), (b), ... and a chemis
   That is the price of the rule, not a bug. If the figure has to show the
   lattice, switch to the VESTA backend (it draws VESTA's default metal bonds);
   do not smuggle metal sticks back into the ASE scene.
+* **A molecular adsorbate can hide its own binding atom.** In a top view of
+  CH3OH the O sits directly under the C sphere and shows at most a red sliver,
+  so "O-top site" cannot be verified from that panel. Check the side view, or
+  use VESTA, whose default ball-and-stick radii leave the atoms visible.
 * **Both backends assume c is the surface normal.** `render_vesta.py` rebuilds
   the cell with c = (0, 0, cell_c) and shifts atoms along z, which is only
   valid when c is parallel to z and a, b lie in the xy plane. Orthorhombic,
