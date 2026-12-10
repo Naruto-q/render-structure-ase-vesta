@@ -1,0 +1,13 @@
+{
+  "title": "Adsorption structures of CH3OH and NH2 on Ir",
+  "subtitle": "Jmol/CPK spheres, ASE + POV-Ray. Dashed lines mark the anchoring O/N-Ir contacts.",
+  "caption": "Only the lowest adsorbate atom is linked to the surface; labels give the distance in Å.",
+  "top_suffix": "top view",
+  "side_suffix": "side view (along a)",
+  "columns": [
+    {"label": "Ir100-CH3OH-O-1-1", "top": "figs/Ir100-CH3OH-O-1-1_top.png", "side": "figs/Ir100-CH3OH-O-1-1_side.png"},
+    {"label": "Ir100-NH2-N-3-1",  "top": "figs/Ir100-NH2-N-3-1_top.png",  "side": "figs/Ir100-NH2-N-3-1_side.png"}
+  ],
+  "legend": {"Ir": [23, 84, 135], "O": [255, 13, 13], "C": [144, 144, 144], "N": [48, 80, 248], "H": [255, 255, 255]},
+  "layout": {"cell_width": 1000, "gap": 40, "margin": 70, "top_height": 620, "side_height": 780}
+}
