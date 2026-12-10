@@ -24,8 +24,33 @@ from ase.io import read
 from ase.io.pov import POVRAY
 from ase.io.utils import PlottingVariables
 
-FONT = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-FONT_REG = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+# Font lookup is portable: DejaVu first (metric-compatible everywhere we tested),
+# then Arial on Windows/macOS, then Pillow's bundled scalable font. A hard-coded
+# Linux path made `--annotate` crash with OSError on other systems.
+FONT_DIRS = [
+    '/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu',
+    '/usr/local/share/fonts', os.path.expanduser('~/.local/share/fonts'),
+    os.path.expanduser('~/Library/Fonts'), '/Library/Fonts',
+    '/System/Library/Fonts/Supplemental',
+    os.path.join(os.environ.get('WINDIR', 'C:/Windows'), 'Fonts'),
+]
+FONT_FILES = {True: ('DejaVuSans-Bold.ttf', 'arialbd.ttf', 'Arial Bold.ttf', 'arial.ttf'),
+              False: ('DejaVuSans.ttf', 'arial.ttf', 'Arial.ttf')}
+
+
+def load_font(size, bold=True):
+    for d in FONT_DIRS:
+        for name in FONT_FILES[bold]:
+            p = os.path.join(d, name)
+            if os.path.exists(p):
+                try:
+                    return ImageFont.truetype(p, size)
+                except OSError:
+                    pass
+    try:
+        return ImageFont.load_default(size)   # Pillow >= 10.1, scalable
+    except TypeError:
+        return ImageFont.load_default()
 
 # CPK / Jmol colours and a space-filling radius set that keeps the molecule
 # connected without drawing any bonds.
@@ -34,13 +59,20 @@ RADII = {'H': 0.54, 'C': 0.77, 'N': 0.70, 'O': 0.68, 'S': 0.88,
 ORG = {'H', 'C', 'N', 'O', 'S', 'F', 'Cl', 'Br', 'I'}
 
 TOP = np.eye(3)
-# view along a (camera on -a, c up): image axes x=-b? see docs
+# Rotation matrices are read by COLUMN: column 0 is the screen x axis,
+# column 1 the screen y axis, column 2 the viewing (depth) axis.  They must be
+# orthonormal, otherwise the depth ordering (and, for a sheared matrix, the
+# scale of one axis) is wrong.
+# View along a (camera on -a, c up): x = -b, y = c, depth = -a.
 SIDE_A = np.array([[0.0, 0.0, -1.0],
                    [-1.0, 0.0, 0.0],
                    [0.0, 1.0, 0.0]])
-# view along b (camera on -b, c up)
-SIDE_B = np.array([[1.0, 0.0, -0.5],
-                   [0.0, 0.0, 0.8660254037844386],
+# View along b (camera on -b, c up): x = a, y = c, depth = -b.
+# Earlier this was [[1, 0, -.5], [0, 0, .866], [0, 1, 0]] — a shear, not a
+# rotation (det 0.866): atoms separated along a landed at different depths, so
+# the renderer drew far atoms in front of near ones.
+SIDE_B = np.array([[1.0, 0.0, 0.0],
+                   [0.0, 0.0, -1.0],
                    [0.0, 1.0, 0.0]])
 
 
@@ -57,7 +89,7 @@ def find_inputs(arg):
 
 def read_structure(path):
     last = None
-    for fmt in ('vasp', 'cif', 'xyz', 'poscar'):
+    for fmt in ('vasp', 'cif', 'xyz'):
         try:
             return read(str(path), format=fmt)
         except Exception as exc:  # noqa: BLE001 - try the next format
@@ -125,19 +157,28 @@ def intramolecular_bonds(atoms, cutoff=1.8):
     return sorted(out)
 
 
-def make_scene(atoms, rotation, width, outdir, tag, bonds):
+def make_scene(atoms, rotation, width, outdir, tag, bonds, px_per_A=None):
     syms = atoms.get_chemical_symbols()
     radii = np.array([radius_of(s) for s in syms])
     colors = np.array([jmol_colors[min(atomic_numbers[s], 118)]
                        for s in syms])
     pv = PlottingVariables(atoms, rotation=rotation, show_unit_cell=0,
                            scale=1.0, radii=radii, auto_bbox_size=1.18)
+    # --width fits the content into a fixed canvas, so px/A depends on how big
+    # the structure is: two structures rendered at the same --width can differ
+    # by >10 % in apparent atom size.  --px-per-A pins the scale instead.
+    if px_per_A:
+        cw = max(2, int(round(px_per_A * pv.w)))
+        ch = max(2, int(round(px_per_A * pv.h)))
+    else:
+        cw = width
+        ch = int(round(width * pv.h / pv.w))
     pov = POVRAY.from_PlottingVariables(
         pv, colors=colors, bondatoms=bonds, bondlinewidth=0.075,
         textures=['jmol'] * len(atoms), background='White',
-        transparent=False, canvas_width=width,
+        transparent=False, canvas_width=cw,
         camera_type='orthographic', camera_dist=50.0)
-    pov.canvas_height = int(round(width * pv.h / pv.w))
+    pov.canvas_height = ch
     cwd = os.getcwd()
     outdir.mkdir(parents=True, exist_ok=True)
     os.chdir(outdir)
@@ -157,22 +198,7 @@ def project(pov):
                             H * (0.5 - p[:, 1] / h)])
 
 
-def dashed(d, p1, p2, fill, width, dash, gap):
-    p1 = np.asarray(p1, float)
-    p2 = np.asarray(p2, float)
-    v = p2 - p1
-    L = float(np.hypot(*v))
-    if L < 1e-9:
-        return
-    u = v / L
-    t = 0.0
-    while t < L:
-        e = min(t + dash, L)
-        d.line([tuple(p1 + u * t), tuple(p1 + u * e)], fill=fill, width=width)
-        t = e + gap
-
-
-def box_penalty(box, disks, boxes, edge, W, H, corridors=()):
+def box_penalty(box, disks, boxes, edge, W, H):
     x0, y0, x1, y1 = box
     cost = 0.0
     for cx, cy, r, wgt in disks:
@@ -180,7 +206,9 @@ def box_penalty(box, disks, boxes, edge, W, H, corridors=()):
         dy = max(y0 - cy, 0.0, cy - y1)
         pen = r - np.hypot(dx, dy)
         if pen > 0:
-            cost += wgt * (pen / r) ** 2
+            # linear, not squared: a slight touch must not be cheaper than
+            # moving the label a bit farther into free space
+            cost += wgt * (pen / r)
     for b in boxes:
         ox = min(x1, b[2]) - max(x0, b[0])
         oy = min(y1, b[3]) - max(y0, b[1])
@@ -188,31 +216,23 @@ def box_penalty(box, disks, boxes, edge, W, H, corridors=()):
             cost += 4.0 * ox * oy / 1000.0
     cost += 4.0 * max(0.0, edge - x0) + 4.0 * max(0.0, x1 - (W - edge))
     cost += 4.0 * max(0.0, edge - y0) + 4.0 * max(0.0, y1 - (H - edge))
-    for (ax, ay), (bx, by), rad in corridors:
-        for t in np.linspace(0, 1, 21):
-            sx, sy = ax + (bx - ax) * t, ay + (by - ay) * t
-            dx = max(x0 - sx, 0.0, sx - x1)
-            dy = max(y0 - sy, 0.0, sy - y1)
-            if dx * dx + dy * dy < rad * rad:
-                cost += 6.0
-                break
     return cost
 
 
-def place_label(d, text, font, target, disks, boxes, W, H, ss, corridors=()):
+def place_label(d, text, font, target, disks, boxes, W, H, ss):
     bb = d.textbbox((0, 0), text, font=font)
     pad = 14 * ss
     w, h = (bb[2] - bb[0]) + 2 * pad, (bb[3] - bb[1]) + 2 * pad
     hh = h + 18 * ss
     tx, ty = target
     best = None
-    for dd in (0.9, 1.3, 1.8, 2.4, 3.0, 3.6):
+    for dd in (0.9, 1.3, 1.8, 2.4, 3.0, 3.6, 4.4, 5.2):
         for ang in range(0, 360, 45):
             a = np.radians(ang)
             dx, dy = np.cos(a) * dd * hh, np.sin(a) * dd * hh
             box = np.array([tx + dx - w / 2, ty + dy - h / 2,
                             tx + dx + w / 2, ty + dy + h / 2])
-            c = box_penalty(box, disks, boxes, 16 * ss, W, H, corridors)
+            c = box_penalty(box, disks, boxes, 16 * ss, W, H)
             c += 0.08 * np.hypot(dx, dy) / hh
             if best is None or c < best[0]:
                 best = (c, box)
@@ -225,12 +245,18 @@ def place_label(d, text, font, target, disks, boxes, W, H, ss, corridors=()):
     return box
 
 
-def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2):
+def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
+             label_size=None):
     base = Image.open(png).convert('RGB')
     W, H = base.size
     ov = Image.new('RGBA', (W * ss, H * ss), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
-    font = ImageFont.truetype(FONT, 31 * ss)
+    # Font size is in pixels, not a fraction of the canvas: the images carry
+    # 300 dpi, so 31 px is a constant ~7.5 pt whatever --px-per-A is.  That keeps
+    # labels identical across panels of a composite (a width-proportional size
+    # would shrink them as soon as the panel is scaled down for the grid).
+    px = label_size or 31
+    font = load_font(px * ss)
 
     syms = atoms.get_chemical_symbols()
     pos = project(pov)
@@ -243,7 +269,7 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2):
     pairs = surface_pairs(atoms, ai, cutoff)
     if not pairs:
         print(f'  warning: no {syms[ai]}-surface bond within {cutoff} A')
-        base.save(out_png)
+        base.save(out_png, dpi=(300, 300))
         return
 
     important = {ai} | {j for j, _, _ in pairs}
@@ -252,43 +278,24 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2):
         disks[k] = (x, y, r, 6.0)
 
     ac = pos[ai] * ss
-    corridors = [(ac, pos[j] * ss, 42 * ss) for j, _, _ in pairs]
 
     groups = {}
     for j, dist, s in pairs:
         groups.setdefault(round(dist, 3), []).append((j, dist, s))
 
+    # Distances only: no dashed guide lines and no "xN" multiplicity.  The
+    # label is dropped as close to the contact as the atom disks allow, so the
+    # number itself marks the O-Ir / N-Ir pair it belongs to.
     boxes = []
     for key, items in groups.items():
         js = [j for j, _, _ in items]
-        for j in js:
-            b = pos[j] * ss
-            if np.hypot(*(b - ac)) > 20 * ss:
-                dashed(d, ac, b, (255, 255, 255, 235), int(6 * ss),
-                       dash=14 * ss, gap=10 * ss)
-                dashed(d, ac, b, (25, 25, 25, 235), int(3 * ss),
-                       dash=14 * ss, gap=10 * ss)
         mids = [(ac + pos[j] * ss) / 2.0 for j in js]
         target = np.mean(mids, axis=0)
         if np.hypot(*(pos[js[0]] * ss - ac)) <= 20 * ss:
             target = ac
         text = f'{key:.3f} \N{ANGSTROM SIGN}'
-        if len(js) > 1:
-            text += f' \N{MULTIPLICATION SIGN}{len(js)}'
-        box = place_label(d, text, font, target, disks, boxes, W * ss, H * ss,
-                          ss, corridors)
+        box = place_label(d, text, font, target, disks, boxes, W * ss, H * ss, ss)
         boxes.append(box)
-        cx = np.clip(target[0], box[0], box[2])
-        cy = np.clip(target[1], box[1], box[3])
-        v = target - np.array([cx, cy])
-        L = np.hypot(*v)
-        if L > 12 * ss:
-            u = v / L
-            stop = target - u * (rpx[ai] * ss + 4 * ss)
-            dashed(d, np.array([cx, cy]) - u * 4 * ss, stop,
-                   (255, 255, 255, 235), int(4.5 * ss), dash=10 * ss, gap=8 * ss)
-            dashed(d, np.array([cx, cy]) - u * 4 * ss, stop,
-                   (25, 25, 25, 235), int(2 * ss), dash=10 * ss, gap=8 * ss)
 
     ov = ov.resize((W, H), Image.LANCZOS)
     out = Image.alpha_composite(base.convert('RGBA'), ov).convert('RGB')
@@ -309,6 +316,14 @@ def main():
     ap.add_argument('--anchor', default='auto')
     ap.add_argument('--cutoff', type=float, default=2.6)
     ap.add_argument('--width', type=int, default=1800)
+    ap.add_argument('--px-per-A', type=float, default=None,
+                    help='pixels per Angstrom; overrides --width and keeps every '
+                         'structure at the same scale (use one value for all '
+                         'panels of a comparison figure, e.g. 180)')
+    ap.add_argument('--label-size', type=int, default=31,
+                    help='annotation font size in px (31 px at the 300 dpi the '
+                         'script writes is about 7.5 pt; keep one value for every '
+                         'panel of a composite)')
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -325,10 +340,12 @@ def main():
         bonds = intramolecular_bonds(atoms) if args.bonds == 'intra' else []
         for view in args.views:
             tag = f'{f.stem}_{view}'
-            pov, png = make_scene(atoms, rot[view], args.width, out, tag, bonds)
+            pov, png = make_scene(atoms, rot[view], args.width, out, tag, bonds,
+                                  px_per_A=args.px_per_A)
             final = out / f'{tag}.png'
             if args.annotate:
-                annotate(png, pov, atoms, final, args.anchor, args.cutoff)
+                annotate(png, pov, atoms, final, args.anchor, args.cutoff,
+                         label_size=args.label_size)
             else:
                 Image.open(png).convert('RGB').save(final, dpi=(300, 300))
                 print('  ', final)

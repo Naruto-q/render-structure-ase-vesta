@@ -7,7 +7,7 @@ slab, and adsorption structure figures.
 Two rendering backends:
 
 * **ASE + POV-Ray** — Jmol/CPK spheres, orthographic, pure white background,
-  optional dashed adsorbate–surface bond-length callouts.
+  optional adsorbate–surface distance labels (numbers only, no guide lines).
 * **VESTA 3.5.x** — VESTA default style, top view along **c**, side view along
   **a** (or b) with c vertical, no orientation-axis arrows.
 
@@ -91,10 +91,13 @@ skills/render-structure-ase-vesta/
 ## Hard rules encoded in the skill
 
 * Only the lowest adsorbate atom (O of CH3OH, N of NH2) binds the surface; no
-  H–metal or metal–metal sticks.
+  H–metal or metal–metal sticks. The consequence: an ASE-rendered metal slab is
+  a pile of space-filling spheres with no visible layer stacking — use the
+  VESTA backend when the lattice has to be readable.
 * Top = along c; side = along a or b with c vertical.
 * White background, no axis vectors in the final panels.
-* Bond lengths come from the input geometry, printed to 3 decimals.
+* Adsorbate–surface distances are printed to 3 decimals; no guide lines, no
+  multiplicity suffix.
 * VESTA's CLI export is raster (its EPS is a bitmap in PostScript); the PDF is
   300 dpi raster, not vector.
 

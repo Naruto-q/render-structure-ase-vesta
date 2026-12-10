@@ -1,7 +1,7 @@
 ---
 name: render-structure-ase-vesta
-x-version: 1
-description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional bond-length callouts, and multi-panel composites with English captions.
+x-version: 2
+description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
   title: "Structure Rendering by ASE or VESTA"
@@ -21,11 +21,11 @@ styles inside a single figure.
 
 | Engine | Use it for | Style |
 |---|---|---|
-| `ASE + POV-Ray` | full control, per-atom radii, bond-length callouts, dashed measurement lines | Jmol/CPK spheres, orthographic, pure white |
+| `ASE + POV-Ray` | full control, per-atom radii, adsorption-distance labels | Jmol/CPK spheres, orthographic, pure white |
 | `VESTA` | "VESTA default" look, quick publication panels, unit-cell outline | VESTA 3.5.x defaults, perspective, default colours/bonds |
 
 Both scripts output `<stem>_top.png` and `<stem>_side.png`; `compose.py`
-assembles them into a two-row figure with English captions and a PDF.
+assembles them into a two-row figure: panels lettered (a), (b), ... and a chemistry key at the bottom, plus a PDF.
 
 ## Hard rules (learned the hard way)
 
@@ -40,8 +40,11 @@ assembles them into a two-row figure with English captions and a PDF.
    arbitrary azimuth and call it "left".
 4. **White background, no axis vectors.** ASE: `background='White'`,
    `transparent=False`. VESTA: the a/b/c arrows are screen-space and cannot be
-   hidden by the `VECTS` entry in a `.vesta` file — crop them away with the
-   bottom-left corner mask in `render_vesta.py`.
+   hidden by the `VECTS` entry in a `.vesta` file. `render_vesta.py` excludes
+   the bottom-left corner from the crop box, but the mask does not erase
+   pixels: if the structure reaches that corner the arrows stay in the figure,
+   and the script prints a warning. Shrink the cell on screen (`--scale`,
+   `--cell-c`, `--z0`) or mask that corner afterwards.
 5. **Bond lengths come from the file, not from the picture.** Read them from
    the POSCAR/CIF (minimum image in the surface plane), print 3 decimals, and
    mention genuinely short outliers instead of "fixing" them.
@@ -52,17 +55,43 @@ assembles them into a two-row figure with English captions and a PDF.
    is a bitmap wrapped in PostScript. A PDF made from it is 300 dpi raster,
    not vector. Say so if the user asks for vector; true vector needs VESTA's
    GUI *File → Export Vector Image…*.
+8. **Name the chemistry, not the file.** Panel captions carry only `(a)`, `(b)`,
+   …; the description lives in the bottom key and states substrate, facet,
+   adsorbate and site (`CH3OH on Ir(100), O-top site`), determined from the
+   geometry. Never paste the input file name (`Ir100-CH3OH-O-1-1`) into a
+   figure — it tells the reader nothing.
+
+## Known limits
+
+* **A metal slab drawn with `--bonds none` is a pile of spheres.** Rule 1
+  forbids metal–metal sticks, and space-filling radii then hide the layer
+  stacking: a 2-layer Ir slab reads as one jumble and you cannot count layers.
+  That is the price of the rule, not a bug. If the figure has to show the
+  lattice, switch to the VESTA backend (it draws VESTA's default metal bonds);
+  do not smuggle metal sticks back into the ASE scene.
+* **Both backends assume c is the surface normal.** `render_vesta.py` rebuilds
+  the cell with c = (0, 0, cell_c) and shifts atoms along z, which is only
+  valid when c is parallel to z and a, b lie in the xy plane. Orthorhombic,
+  tetragonal and hexagonal cells are fine; monoclinic/triclinic CIFs are not,
+  and the script warns when it detects a tilted c. Reorient the structure
+  first (`atoms.rotate` + `atoms.cell`) instead of ignoring the warning.
+* **`--anchor O` takes the first O in the file.** On an oxide support that can
+  be a lattice O instead of the adsorbate. Use `--anchor auto` (lowest
+  H/C/N/O/S atom) or reorder the atoms so the adsorbate comes first.
 
 ## ASE + POV-Ray
 
 Requirements: Python with ASE, Pillow, numpy; `povray` on `PATH`.
-Use the environment where ASE is installed (this machine: conda env `atoms`,
-`/home/uer/soft/miniconda3/envs/atoms/bin/python`).
+Use the Python environment where ASE is installed (whichever conda env or venv
+you normally use for ASE; activate it first, then call the script with that
+`python`).
 
 ```bash
 python scripts/render_ase.py POSCAR --out figs
 python scripts/render_ase.py POSCAR --out figs --annotate --anchor O --cutoff 2.6
 python scripts/render_ase.py ./structures --out figs --bonds intra --side-axis a
+# one scale for a whole comparison set (panels end up ~540 px tall)
+python scripts/render_ase.py ./structures --out figs --annotate --px-per-A 72
 ```
 
 | flag | meaning |
@@ -70,16 +99,19 @@ python scripts/render_ase.py ./structures --out figs --bonds intra --side-axis a
 | `--views top side` | which views to write (default both) |
 | `--side-axis a\|b` | crystallographic side view (default a) |
 | `--bonds none\|intra` | no sticks (default) or intramolecular sticks |
-| `--annotate` | dashed anchor–surface links + distance labels |
+| `--annotate` | adsorbate–surface distance labels (bare numbers: no guide lines, no `×N`) |
 | `--anchor auto\|O\|N\|…` | auto = lowest H/C/N/O/S atom |
 | `--cutoff 2.6` | anchor–metal distance cutoff, Å |
-| `--width 1800` | image width in pixels |
+| `--width 1800` | image width in pixels (fits the content, so px/Å varies with the structure) |
+| `--px-per-A 180` | pins pixels per Ångström instead; **use one value for every panel of a comparison figure** |
+| `--label-size 31` | annotation font in px (31 px ≈ 7.5 pt at the 300 dpi written into the file); keep it constant across panels |
 
 The scene uses Jmol colours, per-element space-filling radii (connected
 molecule without sticks), an orthographic camera, and `finish { jmol }`.
-Annotation draws a white-haloed dashed line from the anchor to each bonded
-metal atom, groups equivalent distances (`×2`, `×3`), and labels with 3
-decimals. It never draws a bond cylinder.
+Annotation prints the adsorbate–surface distance to 3 decimals and nothing
+else: no guide line, no bond cylinder, no `×N` multiplicity (contacts of equal
+length share one label). The label is placed beside the contact, clear of the
+atom disks, so the number belongs to the O–Ir / N–Ir pair next to it.
 
 POV-Ray note: ASE writes a relative `.pov`/`.ini`; the script `chdir`s into the
 output directory before rendering. If you call `POVRAY` yourself, do the same.
@@ -127,11 +159,10 @@ Minimal manifest (paths relative to the manifest, or absolute):
 {
   "title": "Adsorption structures of CH3OH and NH2 on Ir",
   "subtitle": "Top row: view along c. Bottom row: view along a (c vertical).",
-  "caption": "Cell edges are VESTA defaults. No bond lengths are drawn.",
   "top_suffix": "top view (along c)",
   "side_suffix": "side view (along a)",
   "columns": [
-    {"label": "Ir100-CH3OH-O-1-1",
+    {"label": "CH3OH on Ir(100), O-top site",
      "top": "figs/Ir100-CH3OH-O-1-1_top.png",
      "side": "figs/Ir100-CH3OH-O-1-1_side.png"}
   ],
@@ -141,8 +172,30 @@ Minimal manifest (paths relative to the manifest, or absolute):
 }
 ```
 
-It writes `<manifest>_summary.png` and `.pdf` (300 dpi). Use ASCII text;
-DejaVu Sans covers Å, but keep captions English and short.
+**Panels carry a letter only.** Above each panel there is just `(a)`, `(b)`, …
+and nothing else. Everything a letter means is printed in a key at the bottom,
+one line per column tagged with both of its panel letters:
+
+```
+(a, c)  CH3OH on Ir(100), O-top site — top view (along c); side view (along a).
+(b, d)  NH2 on Ir(100), N-bridge site — top view (along c); side view (along a).
+```
+
+So `label` is the **chemistry**: substrate, facet, adsorbate, adsorption site
+(`CH3OH on Ir(100), O-top site`). Never reuse the input file name
+(`Ir100-CH3OH-O-1-1`) — the file name says nothing about what the reader is
+looking at, and the letter key is the only place the reader learns it. Read the
+site off the geometry (which surface atoms the adsorbate actually sits on), not
+off the folder. If two columns differ only by coverage or configuration, say so
+in the label. Long entries wrap automatically; continuation lines align with
+the description.
+
+It writes `<manifest>_summary.png` and `.pdf` (300 dpi). The bottom area holds
+the letter key and nothing else — no extra grey caption line. Every panel is
+resized by **one** common factor, so render all structures with the same
+`--px-per-A` and the composite keeps that scale; `cell_width`, `top_height` and
+`side_height` are upper bounds, not exact sizes. Use ASCII text; DejaVu Sans
+covers Å, but keep captions English and short.
 
 ## Files
 

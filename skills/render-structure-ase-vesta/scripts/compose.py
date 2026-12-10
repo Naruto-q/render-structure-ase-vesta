@@ -1,6 +1,11 @@
 #!/usr/bin/env python
 """Assemble top/side panels into a two-row figure with English captions.
 
+Panels are labelled (a), (b), ... only.  What each letter means is printed in a
+key at the bottom, one entry per column carrying both of its panel letters.
+`label` is the chemistry (substrate, facet, adsorbate, site), never the input
+file name.
+
 Usage:
     python compose.py manifest.json [--out summary.png]
 
@@ -9,13 +14,12 @@ The manifest is JSON:
 {
   "title": "Adsorption structures of CH3OH and NH2 on Ir",
   "subtitle": "Top row: view along c. Bottom row: view along a.",
-  "caption": "Cell edges are VESTA defaults.",
   "top_suffix": "top view (along c)",
   "side_suffix": "side view (along a)",
   "columns": [
-    {"label": "Ir100-CH3OH-O-1-1",
+    {"label": "CH3OH on Ir(100), O-top site",
      "top": "figs/Ir100-CH3OH-O-1-1_top.png",
-     "side": "figs/Ir100-CH3OH-O-1-1_left.png"}
+     "side": "figs/Ir100-CH3OH-O-1-1_side.png"}
   ],
   "legend": {"Ir": [201, 206, 114], "O": [255, 0, 0]},
   "layout": {"cell_width": 960, "gap": 36, "margin": 70,
@@ -26,20 +30,65 @@ Writes <stem>.png and <stem>.pdf (300 dpi).
 """
 import argparse
 import json
+import os
 import string
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-FB = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-FR = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'
+FONT_DIRS = [
+    '/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu',
+    '/usr/local/share/fonts', os.path.expanduser('~/.local/share/fonts'),
+    os.path.expanduser('~/Library/Fonts'), '/Library/Fonts',
+    '/System/Library/Fonts/Supplemental',
+    os.path.join(os.environ.get('WINDIR', 'C:/Windows'), 'Fonts'),
+]
+FONT_FILES = {True: ('DejaVuSans-Bold.ttf', 'arialbd.ttf', 'Arial Bold.ttf', 'arial.ttf'),
+              False: ('DejaVuSans.ttf', 'arial.ttf', 'Arial.ttf')}
 
 
-def load_font(path, size):
+def load_font(size, bold=False):
+    for d in FONT_DIRS:
+        for name in FONT_FILES[bold]:
+            p = os.path.join(d, name)
+            if os.path.exists(p):
+                try:
+                    return ImageFont.truetype(p, size)
+                except OSError:
+                    pass
     try:
-        return ImageFont.truetype(path, size)
-    except OSError:
+        return ImageFont.load_default(size)   # Pillow >= 10.1 keeps the size
+    except TypeError:
         return ImageFont.load_default()
+
+
+def wrap(text, font, max_w, probe):
+    """Greedy word wrap that also breaks a single over-long token."""
+    def w(s):
+        return probe.textbbox((0, 0), s, font=font)[2]
+
+    out, cur = [], ''
+    for word in text.split():
+        cand = f'{cur} {word}'.strip()
+        if w(cand) <= max_w:
+            cur = cand
+            continue
+        if cur:
+            out.append(cur)
+        if w(word) <= max_w:
+            cur = word
+        else:
+            chunk = ''
+            for ch in word:
+                if chunk and w(chunk + ch) > max_w:
+                    out.append(chunk)
+                    chunk = ch
+                else:
+                    chunk += ch
+            cur = chunk
+    if cur:
+        out.append(cur)
+    return out or ['']
 
 
 def main():
@@ -49,9 +98,20 @@ def main():
     args = ap.parse_args()
 
     mf = Path(args.manifest).resolve()
-    m = json.loads(mf.read_text())
+    if not mf.exists():
+        raise SystemExit(f'manifest not found: {mf}')
+    m = json.loads(mf.read_text(encoding='utf-8'))
     base = mf.parent
-    cols = m['columns']
+    cols = m.get('columns') or []
+    if not cols:
+        raise SystemExit(f'{mf.name}: "columns" is missing or empty')
+    for i, col in enumerate(cols):
+        for k in ('top', 'side'):
+            if k not in col:
+                raise SystemExit(f'{mf.name}: column {i} has no "{k}" entry')
+            if not (base / col[k]).exists():
+                raise SystemExit(f'{mf.name}: column {i} {k} image not found: '
+                                 f'{base / col[k]}')
     lay = m.get('layout', {})
     cell_w = lay.get('cell_width', 960)
     gap = lay.get('gap', 36)
@@ -62,22 +122,67 @@ def main():
 
     title = m.get('title', '')
     subtitle = m.get('subtitle', '')
-    caption = m.get('caption', '')
     top_suffix = m.get('top_suffix', 'top view')
     side_suffix = m.get('side_suffix', 'side view')
     letters = m.get('letters', string.ascii_lowercase)
 
     W = 2 * margin + n * cell_w + (n - 1) * gap
+
+    fb50 = load_font(50, bold=True)
+    fb27 = load_font(27, bold=True)
+    fr29 = load_font(29)
+    fr26 = load_font(26)
+    probe = ImageDraw.Draw(Image.new('RGB', (1, 1)))
+
+    # The panels carry only a letter.  What each letter stands for is spelled
+    # out in the key at the bottom, one entry per column tagged with both of its
+    # panel letters.  `label` must be the chemistry (substrate facet, adsorbate,
+    # adsorption site), never the input file name.
+    pairs = [f'({letters[i]}, {letters[n + i]})' for i in range(n)]
+    indent = max(probe.textbbox((0, 0), p, font=fb27)[2] for p in pairs) + 14
+    key = []
+    for i, col in enumerate(cols):
+        desc = (col.get('label') or '').strip()
+        if not desc:
+            raise SystemExit(f'{mf.name}: column {i} has no "label"; the bottom '
+                             'key needs a description (chemistry, not a file name)')
+        text = f'{desc} \u2014 {top_suffix}; {side_suffix}.'
+        for k, ln in enumerate(wrap(text, fr26, W - 2 * margin - indent, probe)):
+            key.append((pairs[i] if k == 0 else '', ln))
+
+    imgs = [(Image.open(base / col['top']).convert('RGB'),
+             Image.open(base / col['side']).convert('RGB')) for col in cols]
+
+    # ONE scale for the whole figure.  Normalising every panel to the row height
+    # on its own would give each structure a different px/A, so the atoms in one
+    # column would come out larger than in the next and the panels would no
+    # longer be comparable.  Render everything with the same --px-per-A and this
+    # single factor preserves it.
+    k = min([top_h / t.height for t, _ in imgs]
+            + [side_h / s.height for _, s in imgs]
+            + [cell_w / t.width for t, _ in imgs]
+            + [cell_w / s.width for _, s in imgs])
+    resized = []
+    for i, (t, s) in enumerate(imgs):
+        t = t.resize((max(1, round(t.width * k)), max(1, round(t.height * k))),
+                     Image.LANCZOS)
+        s = s.resize((max(1, round(s.width * k)), max(1, round(s.height * k))),
+                     Image.LANCZOS)
+        if i == 0:
+            print(f'  common scale {k:.3f} from {imgs[0][0].size} '
+                  f'(all panels keep the same A-to-pixel scale)')
+        resized.append((t, s))
+    top_row_h = max(t.height for t, _ in resized)
+    side_row_h = max(s.height for _, s in resized)
+
     y1 = 250 if title or subtitle else 120
-    y2 = y1 + top_h + 110
-    H = y2 + side_h + (80 if caption else 40)
+    y2 = y1 + top_row_h + 110
+    key_lh = 40
+    key_top = y2 + side_row_h + 26
+    H = key_top + len(key) * key_lh + 26
 
     canvas = Image.new('RGB', (W, H), 'white')
     d = ImageDraw.Draw(canvas)
-    fb50 = load_font(FB, 50)
-    fb27 = load_font(FB, 27)
-    fr29 = load_font(FR, 29)
-    fr26 = load_font(FR, 26)
 
     if title:
         d.text((margin, 42), title, font=fb50, fill=(20, 20, 20))
@@ -93,6 +198,17 @@ def main():
             widths.append(44 + (bb[2] - bb[0]))
         x = W - margin - sum(widths) - 20 * (len(items) - 1)
         y = 96
+        # the legend sits on the subtitle line by default; drop it lower when a
+        # long title or subtitle would run into it
+        text_right = 0
+        if title:
+            text_right = max(text_right,
+                             margin + d.textbbox((0, 0), title, font=fb50)[2] + 40)
+        if subtitle:
+            text_right = max(text_right,
+                             margin + d.textbbox((0, 0), subtitle, font=fr29)[2] + 40)
+        if text_right > x:
+            y = y1 - 100 if y1 > 200 else y + 54
         for lab, wi in zip(items, widths):
             r = 14
             c = tuple(legend[lab])
@@ -101,27 +217,33 @@ def main():
             d.text((x + 2 * r + 12, y - 5), lab, font=fr29, fill=(40, 40, 40))
             x += wi + 20
 
-    for i, col in enumerate(cols):
+    for i, (top, side) in enumerate(resized):
         x0 = margin + i * (cell_w + gap)
         cx = x0 + cell_w // 2
-        label = col.get('label', '')
 
-        top = Image.open(base / col['top']).convert('RGB')
-        tw = int(round(top.width * top_h / top.height))
-        top = top.resize((tw, top_h), Image.LANCZOS)
-        canvas.paste(top, (cx - tw // 2, y1))
-        d.text((cx, y1 - 28), f'({letters[i]}) {label}, {top_suffix}',
+        d.text((cx, y1 - 28), f'({letters[i]})',
                font=fb27, fill=(25, 25, 25), anchor='ms')
+        # bottom-aligned inside the row: the substrate then sits at the same
+        # height in every panel even when an adsorbate makes one crop taller
+        canvas.paste(top, (cx - top.width // 2, y1 + top_row_h - top.height))
 
-        side = Image.open(base / col['side']).convert('RGB')
-        sw = int(round(side.width * side_h / side.height))
-        side = side.resize((sw, side_h), Image.LANCZOS)
-        canvas.paste(side, (cx - sw // 2, y2))
-        d.text((cx, y2 - 28), f'({letters[n + i]}) {label}, {side_suffix}',
+        d.text((cx, y2 - 28), f'({letters[n + i]})',
                font=fb27, fill=(25, 25, 25), anchor='ms')
+        canvas.paste(side, (cx - side.width // 2, y2 + side_row_h - side.height))
 
-    if caption:
-        d.text((margin, H - 52), caption, font=fr26, fill=(95, 95, 95))
+    # bottom key
+    d.line([(margin, key_top - 18), (W - margin, key_top - 18)],
+           fill=(215, 215, 215), width=2)
+    y = key_top
+    for pair, ln in key:
+        x = margin
+        if pair:
+            d.text((x, y), pair, font=fb27, fill=(25, 25, 25))
+            x += indent
+        else:
+            x += indent      # continuation lines align with the description
+        d.text((x, y), ln, font=fr26, fill=(60, 60, 60))
+        y += key_lh
 
     stem = Path(args.out) if args.out else (base / (mf.stem + '_summary.png'))
     png = stem.with_suffix('.png')

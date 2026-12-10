@@ -23,13 +23,17 @@ like floating balls.
 
 **A short adsorbate–metal bond disappears inside the spheres.**
 The O–Ir distance can be shorter than the sum of the drawing radii. Do not
-enlarge the spheres; use the dashed measurement line and put the label to the
-side. The distance is from the file, not from the drawing.
+enlarge the spheres; the annotation places the distance label beside the
+contact and draws no guide line at all. The distance is from the file, not from
+the drawing.
 
-**Label covers the bond it describes.**
-Use a collision-aware placement (the script scores atom disks and a bond
-corridor). If a label still lands on the contact, move it perpendicular to the
-bond, not along it.
+**Label covers the atom pair it describes.**
+`place_label` scores candidate positions against every atom disk (the anchor
+and its bonded metals weigh 6×) plus a border penalty, and keeps the cheapest.
+The disk penalty is linear in penetration depth, so a slight touch never beats
+moving the box into free space. If a label still lands on the contact, the
+anchor is probably boxed in by spheres on all sides — raise `--width` (more
+pixels per atom) or crop the view.
 
 **POV-Ray warning about `VESTA.ini` / missing config.**
 That warning is from VESTA, not POV-Ray. POV-Ray only needs its own `povray.conf`
@@ -91,5 +95,68 @@ Render the composite at the final pixel size; keep the PNG at 300 dpi. Pillow's
 PDF export stores the raster, so do not upscale a small composite.
 
 **Fonts.**
-Use DejaVu Sans (Bold for labels, Regular for the caption). Avoid LaTeX-style
+Use DejaVu Sans (Bold for panel letters, Regular for the key). Avoid LaTeX-style
 math; write `CH3OH`, `NH2`, `Å` as plain text.
+
+## Review fixes in 1.1.1 (2026-12)
+
+* **`--side-axis b` was a shear, not a rotation.** The old matrix
+  `[[1,0,-0.5],[0,0,0.866],[0,1,0]]` has non-unit rows (|row0| = 1.118) and
+  det = 0.866, so `depth = -0.5a + 0.866b`: two atoms separated only along **a**
+  ended up 0.5·a apart in depth, and the renderer drew far atoms in front of
+  near ones. The 2D axes were accidentally right (x = a, y = c); only the depth
+  column was wrong. A rotation matrix here is read **by column** (screen x,
+  screen y, depth) and must be orthonormal: now `[[1,0,0],[0,0,-1],[0,1,0]]`.
+* **Hard-coded font path.** `annotate()` called
+  `ImageFont.truetype('/usr/share/fonts/truetype/dejavu/...')` with no guard, so
+  `--annotate` died with `OSError` anywhere else. Now `load_font()` walks a
+  platform list (DejaVu → Arial on Windows/macOS → Pillow's scalable
+  `load_default(size)`). The same helper replaced the `FB`/`FR` constants in
+  `compose.py`.
+* **`'poscar'` is not an ASE format.** `read_structure()` listed it last, so the
+  fourth attempt always raised and the error message reported a bogus last
+  exception. Removed; ASE accepts `vasp`, `cif`, `xyz`.
+* **The arrow mask only affects the bbox.** In `crop()` the bottom-left region
+  is excluded from the mask, not erased from the pixels, so arrows inside the
+  crop box survive. The docstring still claimed they were "cropped away". Now
+  the script warns when the crop reaches that corner, and raises a clear error
+  on an all-white export instead of `ValueError: zero-size array`.
+* **`--vesta` default was a personal path.** `DEF_VESTA` pointed at
+  `/home/uer/soft/vesta/...`. Now resolved from `--vesta`, `$VESTA_BIN`, `PATH`,
+  common install dirs and `~/soft/vesta/*/VESTA-gui`.
+* **Tilted c silently sheared the viz cell.** `make_viz_cell()` sets
+  `c = (0, 0, cell_c)`; that is only valid when c ∥ z. Monoclinic/triclinic
+  CIFs now trigger a warning instead of a quietly wrong cell.
+* **`compose.py` could overflow the cell.** A wide panel (aspect > cell_width /
+  height) overlapped its neighbour with no warning; panels are now sized by one
+  common factor that also respects `cell_width`. The legend also drops below
+  the subtitle when a long title would run into it, missing manifest keys give a
+  readable error, and the docstring example no longer uses the obsolete
+  `_left.png` name.
+* **Labels were sized as a fraction of the canvas.** `31 × width/1800` gave 9 px
+  text once the panel was scaled down for a composite. `--label-size` is now a
+  plain pixel size (31 px ≈ 7.5 pt at 300 dpi).
+
+## One scale for the whole figure (2026-12)
+
+**`--width` does not fix the scale.** `auto_bbox_size` fits the structure into the
+canvas, so two structures rendered at the same `--width` come out at different
+px/Å: measured here, a 2×2 Ir(100) slab with CH3OH was 171 px/Å while the NH2
+one was 192 px/Å — an 11 % difference in atom size, invisible in isolation and
+obvious side by side. Use `--px-per-A` (e.g. 72 for a panel that ends up ~540 px
+tall, 180 for a standalone large panel); the canvas size then follows the
+content and every structure shares one scale.
+
+**`compose.py` normalises with ONE factor, not per panel.** Scaling each panel
+to the row height individually silently re-introduces the mismatch. The script
+now takes `k = min(top_height/h, side_height/h, cell_width/w)` over all panels,
+resizes everything by that single k, and bottom-aligns the panels inside each
+row so the substrate sits at the same screen height even when an adsorbate
+makes one crop taller. `cell_width` and the row heights are then upper bounds,
+not exact sizes.
+
+**Label size must not be a fraction of the canvas.** Sizing the font as
+`31 × width/1800` looked right on a 1800 px render and came out at 9 px in a
+composite that had been scaled to 0.46. Keep `--label-size` in pixels: the PNG
+carries 300 dpi, so 31 px is a constant ~7.5 pt, and every panel keeps matching
+text.

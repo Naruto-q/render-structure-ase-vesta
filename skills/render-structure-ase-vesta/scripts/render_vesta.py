@@ -12,6 +12,7 @@ Examples
   VESTA_BIN=/path/to/VESTA-gui python render_vesta.py POSCAR --out figs
 """
 import argparse
+import glob
 import os
 import shutil
 import signal
@@ -24,9 +25,28 @@ import numpy as np
 from PIL import Image
 from ase.io import read, write
 
-DEF_VESTA = ('/home/uer/soft/vesta/VESTA-gtk3-x86_64/VESTA-gui')
+DEF_VESTA_CANDIDATES = (
+    '/usr/local/bin/VESTA-gui',
+    '/opt/VESTA-gui/VESTA-gui',
+    '/opt/vesta/VESTA-gui',
+)
 TOP_ROT = []
 SIDE_ROT = ['-rotate_z', '-90', '-rotate_x', '-90']  # view along a, c up
+
+
+def find_vesta(explicit=None):
+    """Resolve VESTA-gui without a personal hard-coded path."""
+    cand = [explicit, os.environ.get('VESTA_BIN'),
+            shutil.which('VESTA-gui'), shutil.which('VESTA')]
+    cand += list(DEF_VESTA_CANDIDATES)
+    cand += sorted(glob.glob(os.path.expanduser('~/soft/vesta/*/VESTA-gui')))
+    cand += sorted(glob.glob(os.path.expanduser('~/VESTA*/VESTA-gui')))
+    for c in cand:
+        if c and os.path.exists(c):
+            return os.path.abspath(c)
+    sys.exit('VESTA-gui not found. Pass --vesta /path/to/VESTA-gui or set '
+             'VESTA_BIN (the bundled binary needs its own directory on '
+             'LD_LIBRARY_PATH, which this script sets for you).')
 
 
 def find_inputs(arg):
@@ -49,6 +69,21 @@ def read_structure(path):
 
 def make_viz_cell(atoms, path, cell_c, z0):
     a = atoms.copy()
+    cell = np.asarray(a.cell)
+    # The compact cell reassigns c = (0, 0, cell_c) and shifts atoms along z,
+    # which is only meaningful if c already points along z and a, b lie in the
+    # xy plane.  A monoclinic/triclinic cell (or a slab oriented along another
+    # axis) would be silently sheared, and the "top view along c" would really
+    # be a view along z.
+    nrm = np.linalg.norm(cell, axis=1)
+    if nrm[2] > 0 and abs(cell[2, 2]) / nrm[2] < 0.999:
+        print(f'  warning: {path.name}: c is not parallel to z '
+              f'(cos = {abs(cell[2, 2]) / nrm[2]:.3f}); the viz cell will be '
+              'sheared. Reorient the structure so c is along z first.')
+    for name, v, n in (('a', cell[0], nrm[0]), ('b', cell[1], nrm[1])):
+        if n > 0 and abs(v[2]) / n > 0.02:
+            print(f'  warning: {path.name}: {name} has a z component; the '
+                  'xy projection is not the ab plane.')
     a.positions[:, 2] -= a.positions[:, 2].min() - z0
     a.cell[2] = [0.0, 0.0, cell_c]
     write(str(path), a, format='vasp', direct=False)
@@ -111,13 +146,26 @@ def crop(png, out, sat=35, pad=35):
     H, W = a.shape[:2]
     mx, mn = a.max(2), a.min(2)
     mask = ((mx - mn) > sat) & (mx > 100)
-    # the a/b/c arrows live in the bottom-left corner of the VESTA viewport
-    mask[int(0.75 * H):, :int(0.20 * W)] = False
+    # the a/b/c arrows live in the bottom-left corner of the VESTA viewport.
+    # The mask only keeps them OUT OF THE CROP BOX -- it does not erase pixels,
+    # so if the structure reaches that corner the arrows stay in the figure.
+    ax0, ay0 = 0, int(0.75 * H)
+    ax1 = int(0.20 * W)
+    mask[ay0:, :ax1] = False
     ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        raise SystemExit(f'no coloured atoms found in {png}: the export is blank '
+                         f'or --sat {sat} is too high')
     box = (max(0, xs.min() - pad), max(0, ys.min() - pad),
            min(W, xs.max() + pad), min(H, ys.max() + pad))
-    im.crop(box).save(out)
-    print('  ', out, im.crop(box).size)
+    if box[0] < ax1 and box[3] > ay0:
+        print('  warning: the crop reaches the bottom-left corner, where VESTA '
+              'draws the a/b/c arrows -- they will remain visible. Lower '
+              '--scale, change --z0/--cell-c to shrink the cell on screen, or '
+              'mask that corner afterwards.')
+    out_im = im.crop(box)
+    out_im.save(out)
+    print('  ', out, out_im.size)
 
 
 def main():
@@ -125,7 +173,9 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('inputs', nargs='+', help='files or directories')
     ap.add_argument('--out', default='figs')
-    ap.add_argument('--vesta', default=os.environ.get('VESTA_BIN', DEF_VESTA))
+    ap.add_argument('--vesta', default=None,
+                    help='VESTA-gui executable (default: $VESTA_BIN, then PATH, '
+                         'then common install locations)')
     ap.add_argument('--display', default=os.environ.get('DISPLAY', ':0'))
     ap.add_argument('--views', nargs='+', default=['top', 'side'],
                     choices=['top', 'side'])
@@ -139,9 +189,7 @@ def main():
                     help='saturation threshold for the atom crop')
     args = ap.parse_args()
 
-    vesta = Path(args.vesta)
-    if not vesta.exists():
-        sys.exit(f'VESTA executable not found: {vesta} (pass --vesta or VESTA_BIN)')
+    vesta = Path(find_vesta(args.vesta))
 
     out = Path(args.out).resolve()
     work = out / '_work'
