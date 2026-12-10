@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 5
+x-version: 6
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -156,9 +156,10 @@ VESTA_BIN=/path/to/VESTA-gui python scripts/render_vesta.py ./structures --out f
 | `--vesta` | `VESTA-gui` executable (or `$VESTA_BIN`) |
 | `--display :0` | X display |
 | `--scale 4` | export resolution multiplier |
-| `--cell-c 15` | compact c parameter for framing the side view |
+| `--cell-c` | compact c parameter for framing; default **auto** = atom height + `--z0` + 3 Å |
 | `--z0 2` | z of the lowest atom in the visualization cell |
-| `--sat 35` | saturation threshold for the atom crop |
+| `--px-per-A 55` | resample every panel to this scale — needed for a consistent composite |
+| `--legend legend.json` | write the element colours of these structures, for `compose.py` |
 
 The script makes a temporary `<stem>_viz.vasp` with the slab shifted to
 z = `z0` and c = `cell_c` (a, b and all distances unchanged), opens it in
@@ -166,6 +167,29 @@ VESTA, exports the top view (default c projection) and the a-axis side view
 (`-rotate_z -90 -rotate_x -90`), then crops the white margin and the
 bottom-left arrow corner. It retries up to three times because VESTA
 occasionally exits before flushing the PNG.
+
+**VESTA fits each structure to the window, so px/Å is not constant** — two slabs
+rendered with identical flags came out at 171 and 186 px/Å, which reads as a
+9 % difference in atom size side by side. The scale is recovered from the unit
+cell frame, which is drawn at exact cell coordinates: `longest_dark_run /
+|screen-x component of the cell edge|`. That measurement is printed per panel and
+`--px-per-A` resamples everything to one value; do not build a VESTA composite
+without it. The frame also has to stay for this to work — VESTA's CLI has **no
+option to hide the boundary** or the arrows (whitening the "black" entries in
+`~/.VESTA/style.ini` changes nothing, the frame is not drawn from that style).
+**Keep the frame** — it is the scale reference and it reads as normal VESTA
+output; hiding it is not worth losing `--px-per-A`. If the user insists on no
+frame, the only reliable route is VESTA's GUI (Objects → boundary off) and a
+manual export.
+
+**Use `--legend` instead of copying colours.** VESTA has its own palette (P is a
+pale lilac, C is a brown, Pd a sage grey), so a Jmol/CPK legend next to VESTA
+spheres is simply wrong. The flag reads the installed `elements.ini` and writes
+the exact colours of the elements present.
+
+**Leave `--cell-c` at auto.** A fixed 15 Å compact cell put a 3 Å thick
+phosphorene slab in the bottom third of a tall empty box; auto sizing fills the
+panel and keeps the side view readable.
 
 VESTA installs are often on a read-only mount and VESTA writes its config to
 `$HOME`. The script redirects `HOME`/XDG dirs to `<out>/_work/vesta_home`; keep

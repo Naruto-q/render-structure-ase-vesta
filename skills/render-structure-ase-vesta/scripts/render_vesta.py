@@ -12,6 +12,7 @@ Examples
   VESTA_BIN=/path/to/VESTA-gui python render_vesta.py POSCAR --out figs
 """
 import argparse
+import json
 import glob
 import os
 import shutil
@@ -32,6 +33,12 @@ DEF_VESTA_CANDIDATES = (
 )
 TOP_ROT = []
 SIDE_ROT = ['-rotate_z', '-90', '-rotate_x', '-90']  # view along a, c up
+# Model -> screen rotation for each view, in the same order VESTA applies the
+# CLI rotations (Rz first, then Rx).  Screen x = row 0, screen y = row 1.
+ROT_MAT = {'top': np.eye(3),
+           'side': np.array([[0.0, 1.0, 0.0],
+                             [0.0, 0.0, 1.0],
+                             [-1.0, 0.0, 0.0]])}
 
 
 def find_vesta(explicit=None):
@@ -140,22 +147,66 @@ def vesta_export(vesta, vasp, png, rotation, env, display, scale, retries=3):
     raise SystemExit(f'VESTA export failed: {png}')
 
 
-def crop(png, out, sat=35, pad=35):
+def ink_mask(arr):
+    """Pixels that are not the pure-white VESTA background.
+
+    A saturation test does not work here: VESTA's default palette is pale (P is
+    a washed-out lilac, Pd a light blue-grey), so most atoms fail
+    `max-min > 35` and the crop collapses onto whichever atom happens to be
+    saturated.  This once cropped a phosphorene sheet down to the single water
+    molecule.  The background is 255,255,255, so luminance is the reliable test.
+    """
+    return arr.mean(2) < 246
+
+
+def longest_dark_run(dark, step=4):
+    """Length in px of the longest horizontal run of dark pixels.
+
+    The thin black rectangle VESTA draws around the cell gives a run equal to
+    the projected length of one cell edge, which is how the export scale is
+    recovered.
+    """
+    best = 0
+    for row in dark[::step]:
+        run = 0
+        for v in row:
+            run = run + 1 if v else 0
+            if run > best:
+                best = run
+    return best
+
+
+def measure_px_per_A(arr, atoms, rot):
+    """px/A of a VESTA export, from the cell-box edge that lies along screen x.
+
+    VESTA fits the structure to the window, so the zoom-and therefore px/A-
+    depends on how large the structure is: two slabs rendered the same way came
+    out at 171 and 186 px/A.  The cell box is drawn at exact cell coordinates,
+    so `run_px / |screen_x component of the cell edge|` recovers the scale.
+    """
+    dark = arr.mean(2) < 60
+    run = longest_dark_run(dark)
+    cell = np.asarray(atoms.cell)
+    denom = max(abs((rot @ cell[0])[0]), abs((rot @ cell[1])[0]))
+    if run < 20 or denom < 1e-6:
+        return None
+    return run / denom
+
+
+def crop(png, out, pad=35, sat=35, px_per_A=None, target=None):
     im = Image.open(png).convert('RGB')
     a = np.asarray(im).astype(int)
     H, W = a.shape[:2]
-    mx, mn = a.max(2), a.min(2)
-    mask = ((mx - mn) > sat) & (mx > 100)
+    mask = ink_mask(a)
     # the a/b/c arrows live in the bottom-left corner of the VESTA viewport.
     # The mask only keeps them OUT OF THE CROP BOX -- it does not erase pixels,
     # so if the structure reaches that corner the arrows stay in the figure.
-    ax0, ay0 = 0, int(0.75 * H)
-    ax1 = int(0.20 * W)
+    ax1, ay0 = int(0.20 * W), int(0.75 * H)
     mask[ay0:, :ax1] = False
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
-        raise SystemExit(f'no coloured atoms found in {png}: the export is blank '
-                         f'or --sat {sat} is too high')
+        raise SystemExit(f'no ink found in {png}: the export is blank '
+                         f'(VESTA may not have finished writing)')
     box = (max(0, xs.min() - pad), max(0, ys.min() - pad),
            min(W, xs.max() + pad), min(H, ys.max() + pad))
     if box[0] < ax1 and box[3] > ay0:
@@ -164,8 +215,38 @@ def crop(png, out, sat=35, pad=35):
               '--scale, change --z0/--cell-c to shrink the cell on screen, or '
               'mask that corner afterwards.')
     out_im = im.crop(box)
+    if target and px_per_A:
+        f = target / px_per_A
+        out_im = out_im.resize((max(1, round(out_im.width * f)),
+                               max(1, round(out_im.height * f))), Image.LANCZOS)
     out_im.save(out)
-    print('  ', out, out_im.size)
+    print(f'   {out} {out_im.size}'
+          + (f'  {px_per_A:.1f} px/A -> {target} px/A' if target and px_per_A
+             else (f'  {px_per_A:.1f} px/A' if px_per_A else '')))
+
+
+def vesta_element_colors(vesta_bin):
+    """Element colours as VESTA actually draws them, from its own elements.ini.
+
+    Copying the ASE/Jmol palette into a manifest would put a swatch next to a
+    symbol that does not match the spheres (VESTA draws P as a pale lilac and C
+    as a brown, jmol draws P orange and C grey).
+    """
+    ini = Path(vesta_bin).parent / 'elements.ini'
+    out = {}
+    if not ini.exists():
+        return out
+    for line in ini.read_text(errors='ignore').splitlines():
+        f = line.split()
+        if len(f) < 8:
+            continue
+        try:
+            sym = f[1]
+            r, g, b = (round(float(x) * 255) for x in f[5:8])
+        except ValueError:
+            continue
+        out[sym] = [r, g, b]
+    return out
 
 
 def main():
@@ -181,12 +262,21 @@ def main():
                     choices=['top', 'side'])
     ap.add_argument('--scale', type=int, default=4,
                     help='VESTA export_img scale (window x scale)')
-    ap.add_argument('--cell-c', type=float, default=15.0,
-                    help='compact c lattice parameter for framing (A)')
+    ap.add_argument('--cell-c', type=float, default=None,
+                    help='compact c lattice parameter for framing (A); default '
+                         'auto = atom height + --z0 + 3 A, so a side view is not '
+                         'half empty')
     ap.add_argument('--z0', type=float, default=2.0,
                     help='z of the lowest atom in the viz cell (A)')
     ap.add_argument('--sat', type=int, default=35,
-                    help='saturation threshold for the atom crop')
+                    help='unused; kept so old command lines still parse')
+    ap.add_argument('--px-per-A', type=float, default=None,
+                    help='resample every panel to this scale (px/A).  VESTA '
+                         'fits each structure to the window, so without this '
+                         'two structures come out at different atom sizes.')
+    ap.add_argument('--legend', default=None,
+                    help='write the element colours of these structures as JSON '
+                         '(for compose.py; VESTA has its own palette)')
     args = ap.parse_args()
 
     vesta = Path(find_vesta(args.vesta))
@@ -201,16 +291,39 @@ def main():
     for arg in args.inputs:
         files.extend(find_inputs(arg))
 
+    elements, colors = [], vesta_element_colors(vesta)
     for f in files:
         print(f'{f.name}')
         atoms = read_structure(f)
+        for s in atoms.get_chemical_symbols():
+            if s not in elements:
+                elements.append(s)
         vasp = work / f'{f.stem}_viz.vasp'
-        make_viz_cell(atoms, vasp, args.cell_c, args.z0)
+        cell_c = args.cell_c
+        if cell_c is None:
+            z_pa = atoms.positions[:, 2]
+            cell_c = float(z_pa.max() - z_pa.min()) + args.z0 + 3.0
+        viz = make_viz_cell(atoms, vasp, cell_c, args.z0)
         for view in args.views:
             rot = TOP_ROT if view == 'top' else SIDE_ROT
             raw = work / f'{f.stem}_{view}_raw.png'
             vesta_export(vesta, vasp, raw, rot, env, args.display, args.scale)
-            crop(raw, out / f'{f.stem}_{view}.png', sat=args.sat)
+            arr = np.asarray(Image.open(raw).convert('RGB')).astype(int)
+            px = measure_px_per_A(arr, viz, ROT_MAT[view])
+            crop(raw, out / f'{f.stem}_{view}.png', px_per_A=px,
+                 target=args.px_per_A)
+            if px is None:
+                print('  warning: could not measure px/A from the cell box; '
+                      'this panel will not match the others in scale.')
+
+    if args.legend:
+        missing = [s for s in elements if s not in colors]
+        if missing:
+            print(f'  warning: no colour in elements.ini for {", ".join(missing)}')
+        Path(args.legend).write_text(json.dumps(
+            {s: colors[s] for s in elements if s in colors}, indent=2),
+            encoding='utf-8')
+        print('legend:', args.legend, '->', ', '.join(elements))
 
     print('done:', out)
 

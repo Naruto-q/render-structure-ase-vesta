@@ -85,18 +85,34 @@ the bottom-left mask, or arrange the view so they sit in the white margin.
 **`-scale_width_to` after a rotation moves the structure out of frame.**
 VESTA zooms about the cell/view centre; after a rotation the slab may not be
 there. Do not zoom after rotating. Export at the default zoom and crop to the
-coloured atoms; or build a compact visualization cell (c = 15 Å, slab shifted
-to z = 2 Å) so the cell centre is near the slab.
+coloured atoms; or build a compact visualization cell (c auto, slab shifted to
+z = 2 Å) so the cell centre is near the slab.
 
 **The side view is at an arbitrary angle.**
 Use `-rotate_z -90 -rotate_x -90` for a view along **a** with c vertical, or
 `-rotate_x -90` for a view along **b**. Check the axes indicator before
 cropping.
 
-**The unit-cell box dominates the side view.**
-VESTA draws the full c cell (vacuum included). Crop to coloured atoms: exclude
-grey/black cell lines with a saturation mask (`max-min > 35`) instead of a
-brightness mask; this removes the cell box and keeps the atoms.
+**Keep the unit-cell box — do not try to remove it.**
+`VECTS 0.000000` is ignored, and setting the "black" colours in
+`$HOME/.VESTA/style.ini` changes nothing: the frame is **not** drawn from that
+style file (the install-dir `style/default.ini` is only a read-only template, so
+editing it is doubly useless). Hiding the boundary exists only in the GUI
+(*Objects → Boundary*), which the CLI cannot reach. Keep the frame: it is also
+the scale reference (see next entry) and it reads as normal VESTA output.
+
+**Crop with a brightness mask, not a saturation mask.**
+An earlier version excluded `max-min > 35` pixels to drop grey cell lines — but
+VESTA's P is a pale lilac and Pd a sage grey, so the mask ate whole atoms and
+left a water molecule floating in white. Use `max(r,g,b) < 246` (plus the
+bottom-left arrow exclusion) to find ink; light atoms survive.
+
+**VESTA auto-fits the structure, so px/Å is not constant.**
+Two slabs exported with identical flags came out at 171 and 186 px/Å — a 9 %
+atom-size difference in one composite. Recover the scale from the unit-cell
+frame, which is drawn at exact cell coordinates: `longest dark run / |screen-x
+component of the cell edge|`. Print it per panel and resample every panel to one
+`--px-per-A`. This is why the frame stays.
 
 **EPS is not vector.**
 VESTA's `-export_img out.eps` writes a bitmap (`colorimage`) wrapped in
