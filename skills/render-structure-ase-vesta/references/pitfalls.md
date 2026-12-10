@@ -199,3 +199,37 @@ inflates the raw panel, which lowers the shared k in the fixed-height cell, and
 the structures came out *smaller* than with no trim at all (k 0.774 vs 0.917 on
 the same set). Asymmetric is safe because the label box is small next to the
 silhouette — re-centring on the ink moved the substrate by ~5 px.
+
+## Radii: verify, do not trust the table (2026-12)
+
+**H at 0.54 Å was visibly too big.** The table was 0.45 × Bondi vdW, which is
+fine for C/N/O (C–C 1.54 = 2 × 0.77, C–O 1.43 vs 1.45) but wrong for hydrogen:
+vdW H (1.20) describes an unbonded atom. 0.54 + 0.77 = 1.31 Å against a 1.09 Å
+C–H bond buries H 0.2 Å inside C, so it draws as a ball 0.77 × the N radius and
+reads as oversized. 0.36 makes X–H contacts touch (C–H 1.13, N–H 1.06,
+O–H 1.04, S–H 1.24 — a hair of a gap). Check any new element the same way:
+`r_A + r_B` should be close to the typical A–B bond length, computed from
+`radius_of()`, not eyeballed.
+
+**P and Ge need covalent radii, not 0.45 × vdW.** A phosphorene P–P bond is
+2.24 Å; 2 × 0.81 = 1.62 Å left the sheet as separated balls, and GeP3 looked
+like a pile rather than a layer. P 1.07 and Ge 1.20 (covalent) give P–P 2.14 and
+Ge–P 2.27 against 2.24 / 2.30, so the layer reads as a connected solid. This is
+the one place the "0.45 × vdW" rule is deliberately broken: a network former is
+not a molecule.
+
+**A relaxed bridge site prints two labels 0.003 Å apart.** 1.857 and 1.860 Å are
+the same contact; two boxes side by side look like a mistake. Contacts of the
+same element within 0.02 Å now share one label, printed as their mean.
+
+**Label over a sphere rim.** The base disk weight was 1.0, so one cheap contact
+with a big Ge sphere still beat moving the box into the white margin; the box
+was pasted over an atom. Weight 2.0 (the anchor and its bonded atoms stay at
+6.0) pushes it out.
+
+**GASCAP's cache holds generated, not always relaxed, geometries.** The
+`*-N-1-1` entries on GeP3/bP sit at a fixed 1.49 Å from the surface, which is a
+placement height, not a bond (C–Ge should be ~1.95). Pick entries whose anchor
+distance is chemically sane (`Pt111-H2O-O-2-1` O–Pt 2.050, `GeP3-CO-C-5-1`
+C–Ge 2.053, `bP-H2O-O-2-1` O–P 1.857) before using them in a figure — otherwise
+the number in the label is wrong even though the render is right.

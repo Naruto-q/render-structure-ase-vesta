@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 3
+x-version: 4
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -116,13 +116,27 @@ The scene uses Jmol colours, per-element space-filling radii (connected
 molecule without sticks), an orthographic camera, and `finish { jmol }`.
 Annotation writes `<adsorbate>–<surface> <d> Å` (e.g. `O–Ir 1.950 Å`) to three
 decimals and nothing else: no guide line, no bond cylinder, no `×N`
-multiplicity (contacts of equal length and the same surface element share one
-label). The pair name is in the text, so the label does not have to sit exactly
-on the contact; it is still dropped as close to it as the atom disks allow.
+multiplicity. Contacts of the same element within 0.02 Å share one label (the
+two bonds of a relaxed bridge site are 1.857 and 1.860 Å — one contact, one
+box, printed as their mean), because two nearly identical boxes read as a
+mistake. The pair name is in the text, so the label does not have to sit
+exactly on the contact; it is still dropped as close to it as the atom disks
+allow.
 `--annotate` also enlarges the white margin around the structure (bbox padding
 1.5 instead of 1.18) — with the plain crop a labelled contact buried in
 space-filling spheres has no free space and the box escapes to the far edge of
 the slab, where it reads as if it belonged to a bottom-row atom.
+
+**Radii are set so neighbouring spheres just touch** (see `RADII` in
+`render_ase.py` for the full rationale):
+
+| element | r / Å | why |
+|---|---|---|
+| H | 0.36 | 0.45 × vdW (0.54) buried H 0.2 Å inside C/N/O; 0.36 makes X–H contacts touch (C–H 1.13, N–H 1.06, O–H 1.04) |
+| C, N, O | 0.77, 0.70, 0.68 | 0.45 × Bondi vdW; C–C 1.54 = 2 × 0.77 |
+| S, F, Cl, Br, I | 0.88, 0.60, 0.90, 1.00, 1.10 | 0.45 × vdW, halogens nudged up (their vdW radius is small next to a C–X bond) |
+| P, Ge | 1.07, 1.20 | network formers: covalent radius, so a phosphorene / GeP3 sheet reads as a solid (P–P 2.14 vs 2.24, Ge–P 2.27 vs 2.30); 0.45 × vdW left 0.6 Å holes |
+| anything else | 0.75 × covalent | keeps metals bulky (Ir 1.06), close to the table for P/Ge |
 
 POV-Ray note: ASE writes a relative `.pov`/`.ini`; the script `chdir`s into the
 output directory before rendering. If you call `POVRAY` yourself, do the same.

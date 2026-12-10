@@ -56,8 +56,28 @@ def load_font(size, bold=True):
 
 # CPK / Jmol colours and a space-filling radius set that keeps the molecule
 # connected without drawing any bonds.
-RADII = {'H': 0.54, 'C': 0.77, 'N': 0.70, 'O': 0.68, 'S': 0.88,
-         'F': 0.60, 'Cl': 0.90, 'Br': 1.00, 'I': 1.10}
+#
+# Provenance, so the numbers can be checked instead of trusted: the heavy atoms
+# are 0.45 x Bondi van der Waals radii (C 0.45x1.70 = 0.77, N 0.45x1.55 = 0.70,
+# O 0.45x1.52 = 0.68, S 0.88, P 0.45x1.80 = 0.81), i.e. slightly smaller than
+# vdW so neighbouring spheres touch along a typical bond instead of swallowing
+# each other.  The halogens are nudged up from 0.45 x vdW (F 0.60, Cl 0.90,
+# Br 1.00, I 1.10) because their vdW radius is small next to a C-X bond.
+#
+# H was 0.54 (= 0.45 x 1.20) and that was wrong: vdW H describes an unbonded
+# atom, and 0.54 + 0.77 = 1.31 A against a 1.09 A C-H bond buries the hydrogen
+# 0.2 A inside carbon (same for N-H 1.01, O-H 0.96).  It read as a ball almost
+# as large as N (0.54/0.70 = 0.77) — users notice.  0.36 is the value that makes
+# X-H contacts just touch: C-H 1.13, N-H 1.06, O-H 1.04 (small, even overlap),
+# S-H 1.24 A (a hair of a gap).
+#
+# P and Ge are network formers, not molecules: at 0.45 x vdW (P 0.81) the
+# phosphorene and GeP3 layers render as separated balls, because a P-P bond is
+# 2.24 A and 2 x 0.81 = 1.62 A.  They take their covalent radius so the sheet
+# reads as a connected solid (P-P 2.14 vs 2.24, Ge-P 2.27 vs 2.30).
+RADII = {'H': 0.36, 'C': 0.77, 'N': 0.70, 'O': 0.68, 'S': 0.88,
+         'F': 0.60, 'Cl': 0.90, 'Br': 1.00, 'I': 1.10,
+         'P': 1.07, 'Ge': 1.20}
 ORG = {'H', 'C', 'N', 'O', 'S', 'F', 'Cl', 'Br', 'I'}
 
 TOP = np.eye(3)
@@ -100,6 +120,9 @@ def read_structure(path):
 
 
 def radius_of(symbol):
+    """Drawing radius in A.  Unknown elements fall back to 0.75 x covalent,
+    which lands close to the tabulated 0.45 x vdW values (P 0.80 vs 0.81,
+    Ge 0.90 vs 0.95) and keeps metals bulky (Ir 1.06), as a slab should look."""
     if symbol in RADII:
         return RADII[symbol]
     z = atomic_numbers.get(symbol)
@@ -281,7 +304,11 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
     pos = project(pov)
     scale = pov.canvas_width / pov.image_width
     rpx = np.array([radius_of(s) for s in syms]) * scale
-    disks = [(pos[i, 0] * ss, pos[i, 1] * ss, (rpx[i] + 6) * ss, 1.0)
+    # weight 2.0, not 1.0: with 1.0 a label may still straddle a big sphere rim
+    # (one contact of a network solid is cheap next to the distance term), which
+    # reads as a box pasted over an atom.  The X atoms and their bonded surface
+    # atoms are raised to 6.0 below.
+    disks = [(pos[i, 0] * ss, pos[i, 1] * ss, (rpx[i] + 6) * ss, 2.0)
              for i in range(len(atoms))]
 
     ai = anchor_index(atoms, anchor)
@@ -300,24 +327,27 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
 
     groups = {}
     for j, dist, s in pairs:
-        # grouped by distance AND surface element: a carbon and an oxygen
-        # ligand can sit at the same distance from the anchor, and the pair
-        # name would then be wrong for one of them
-        groups.setdefault((round(dist, 3), s), []).append((j, dist, s))
+        # Group by surface element AND by distance to 0.02 A, not to 0.001:
+        # the two bonds of a relaxed bridge site come out at 1.857 and 1.860 A,
+        # which are the same contact and must share one label instead of
+        # printing two nearly identical boxes.  Different elements never share
+        # a label (a C and an O ligand can sit at the same distance).
+        groups.setdefault((round(dist / 0.02), s), []).append((j, dist, s))
 
     # "<surface>-<adsorbate> <d>" only: no dashed guide lines, no "xN"
     # multiplicity.  The label carries the two atom names itself, so it does
     # not need to sit exactly on the contact to be unambiguous; it is still
     # dropped as close to the contact as the atom disks allow.
     boxes = []
-    for (dist_key, surf_sym), items in groups.items():
+    for (_, surf_sym), items in groups.items():
         js = [j for j, _, _ in items]
+        dist = float(np.mean([d for _, d, _ in items]))
         mids = [(ac + pos[j] * ss) / 2.0 for j in js]
         target = np.mean(mids, axis=0)
         if np.hypot(*(pos[js[0]] * ss - ac)) <= 20 * ss:
             target = ac
         text = (f'{syms[ai]}\N{EN DASH}{surf_sym} '
-                f'{dist_key:.3f} \N{ANGSTROM SIGN}')
+                f'{dist:.3f} \N{ANGSTROM SIGN}')
         box = place_label(d, text, font, target, disks, boxes, W * ss, H * ss, ss)
         boxes.append(box)
 
