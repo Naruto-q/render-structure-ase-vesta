@@ -34,7 +34,7 @@ import os
 import string
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 FONT_DIRS = [
     '/usr/share/fonts/truetype/dejavu', '/usr/share/fonts/dejavu',
@@ -60,6 +60,33 @@ def load_font(size, bold=False):
         return ImageFont.load_default(size)   # Pillow >= 10.1 keeps the size
     except TypeError:
         return ImageFont.load_default()
+
+
+def trim_content(img, pad=10, pad_left=None, pad_top=None):
+    """Crop the white frame a render leaves around the structure.
+
+    Renders carry auto-bbox padding (1.18, or 1.5 when annotated) so distance
+    labels have room; in a composite that reads as a panel floating in white and
+    the (letter) marker ends up far from the structure.  Cropping to the ink
+    keeps the panels tight; the extra left/top border is the home of the letter.
+
+    The crop is NOT forced symmetric: the substrate (not the label box) sets the
+    wide side of the silhouette, so re-centring on the ink shifts the substrate
+    by only a few pixels, while a symmetric crop would waste the label margin on
+    both sides and shrink the structure in the fixed-height cell.
+    """
+    diff = ImageChops.difference(img, Image.new('RGB', img.size, 'white'))
+    box = diff.convert('L').point(lambda v: 255 if v > 6 else 0).getbbox()
+    if not box:
+        return img
+    x0, y0, x1, y1 = box
+    out = img.crop((max(0, x0 - pad), max(0, y0 - pad),
+                    min(img.width, x1 + pad), min(img.height, y1 + pad)))
+    pl = pad if pad_left is None else pad_left
+    pt = pad if pad_top is None else pad_top
+    canvas = Image.new('RGB', (out.width + pl + pad, out.height + pt + pad), 'white')
+    canvas.paste(out, (pl, pt))
+    return canvas
 
 
 def wrap(text, font, max_w, probe):
@@ -150,8 +177,11 @@ def main():
         for k, ln in enumerate(wrap(text, fr26, W - 2 * margin - indent, probe)):
             key.append((pairs[i] if k == 0 else '', ln))
 
-    imgs = [(Image.open(base / col['top']).convert('RGB'),
-             Image.open(base / col['side']).convert('RGB')) for col in cols]
+    imgs = [(trim_content(Image.open(base / col['top']).convert('RGB'),
+                          pad_top=30, pad_left=38),
+             trim_content(Image.open(base / col['side']).convert('RGB'),
+                          pad_top=30, pad_left=38))
+            for col in cols]
 
     # ONE scale for the whole figure.  Normalising every panel to the row height
     # on its own would give each structure a different px/A, so the atoms in one
@@ -175,8 +205,10 @@ def main():
     top_row_h = max(t.height for t, _ in resized)
     side_row_h = max(s.height for _, s in resized)
 
-    y1 = 250 if title or subtitle else 120
-    y2 = y1 + top_row_h + 110
+    legend = m.get('legend') or {}
+    # Panel letters live inside the pictures, so only the title row needs height.
+    y1 = 250 if (title or subtitle) else 120
+    y2 = y1 + top_row_h + 64
     key_lh = 40
     key_top = y2 + side_row_h + 26
     H = key_top + len(key) * key_lh + 26
@@ -189,7 +221,6 @@ def main():
     if subtitle:
         d.text((margin, 112), subtitle, font=fr29, fill=(95, 95, 95))
 
-    legend = m.get('legend') or {}
     if legend:
         items = list(legend)
         widths = []
@@ -197,9 +228,9 @@ def main():
             bb = d.textbbox((0, 0), lab, font=fr29)
             widths.append(44 + (bb[2] - bb[0]))
         x = W - margin - sum(widths) - 20 * (len(items) - 1)
-        y = 96
-        # the legend sits on the subtitle line by default; drop it lower when a
-        # long title or subtitle would run into it
+        # With a title/subtitle the legend sits on the subtitle line.  Without
+        # one it moves up into the empty strip above the first row.
+        y = 96 if (title or subtitle) else 30
         text_right = 0
         if title:
             text_right = max(text_right,
@@ -221,15 +252,23 @@ def main():
         x0 = margin + i * (cell_w + gap)
         cx = x0 + cell_w // 2
 
-        d.text((cx, y1 - 28), f'({letters[i]})',
-               font=fb27, fill=(25, 25, 25), anchor='ms')
+        # The letter sits in the top-left corner OF THE PICTURE (not centred
+        # above the column): that is where the eye enters a panel, and it stays
+        # put when the image is narrower than the cell.  Draw after the paste so
+        # it lands on top of the whitespace the render already carries.
+        tx = cx - top.width // 2
+        ty = y1 + top_row_h - top.height
         # bottom-aligned inside the row: the substrate then sits at the same
         # height in every panel even when an adsorbate makes one crop taller
-        canvas.paste(top, (cx - top.width // 2, y1 + top_row_h - top.height))
+        canvas.paste(top, (tx, ty))
+        d.text((tx + 6, ty + 2), f'({letters[i]})',
+               font=fb27, fill=(25, 25, 25), anchor='la')
 
-        d.text((cx, y2 - 28), f'({letters[n + i]})',
-               font=fb27, fill=(25, 25, 25), anchor='ms')
-        canvas.paste(side, (cx - side.width // 2, y2 + side_row_h - side.height))
+        sx = cx - side.width // 2
+        sy = y2 + side_row_h - side.height
+        canvas.paste(side, (sx, sy))
+        d.text((sx + 6, sy + 2), f'({letters[n + i]})',
+               font=fb27, fill=(25, 25, 25), anchor='la')
 
     # bottom key
     d.line([(margin, key_top - 18), (W - margin, key_top - 18)],

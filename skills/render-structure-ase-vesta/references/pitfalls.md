@@ -23,9 +23,9 @@ like floating balls.
 
 **A short adsorbate–metal bond disappears inside the spheres.**
 The O–Ir distance can be shorter than the sum of the drawing radii. Do not
-enlarge the spheres; the annotation places the distance label beside the
-contact and draws no guide line at all. The distance is from the file, not from
-the drawing.
+enlarge the spheres; the annotation writes the pair name and the distance
+(`O–Ir 1.950 Å`) beside the contact and draws no guide line at all. The number
+is from the file, not from the drawing.
 
 **Label covers the atom pair it describes.**
 `place_label` scores candidate positions against every atom disk (the anchor
@@ -34,6 +34,25 @@ The disk penalty is linear in penetration depth, so a slight touch never beats
 moving the box into free space. If a label still lands on the contact, the
 anchor is probably boxed in by spheres on all sides — raise `--width` (more
 pixels per atom) or crop the view.
+
+**Label escapes to the far edge of the slab.**
+Space-filling spheres leave no free space next to a buried contact, and the box
+only needs a gap — it will happily walk to the bottom of the slab, where it
+reads as if it described a bottom-row atom. Two fixes, both applied by default:
+`--annotate` pads the bbox to 1.5 (vs 1.18), and the ring search uses 30°
+steps out to 6.2 box-heights with a 0.30 distance weight so the box prefers
+near-contact free space. If a panel is still tight, render it alone with a
+larger `--px-per-A` — the label stays in the vacuum above the adsorbate.
+(The label is `<adsorbate>–<surface> <d> Å`, so even a walked label is
+unambiguous; the placement only decides *where*, never *what*.)
+
+**`--anchor auto` used to pick a methyl hydrogen.**
+It took the lowest H/C/N/O/S atom. In CH3OH-on-Ir(100) one methyl H sits at
+z = 12.70 while the O that actually bonds is at z = 12.87, so the label read
+`H–Ir 2.022 Å`. It now takes the organic atom closest to any surface atom
+(minimum image), with H considered only when there is no heavier atom:
+`O–Ir 1.950 Å`. On an oxide support "closest to the surface" can still land on
+a lattice O, so pass the adsorbate element explicitly there.
 
 **POV-Ray warning about `VESTA.ini` / missing config.**
 That warning is from VESTA, not POV-Ray. POV-Ray only needs its own `povray.conf`
@@ -160,3 +179,23 @@ not exact sizes.
 composite that had been scaled to 0.46. Keep `--label-size` in pixels: the PNG
 carries 300 dpi, so 31 px is a constant ~7.5 pt, and every panel keeps matching
 text.
+
+**Panel letters belong in the picture, not above the column.** Centred above
+each image, `(a)` sits over the cell rather than the panel: with a narrow image
+and a wide cell it drifts away from the structure, and when the column widths
+differ the letters stop looking like a set. They are now drawn inside each panel
+at its top-left corner (drawn after the paste, so they land on top). That made
+two layout adjustments necessary: the row gap shrank from 110 px (it existed to
+hold the letter row) to 64 px, and the legend, which used to sit on the subtitle
+line, moves up to its own strip when a manifest has no title/subtitle.
+
+**Trim the auto-bbox margin, but not symmetrically.** Each render carries
+`auto_bbox_size` white margin; in a composite the panel then floats in white and
+the letter ends up far from the structure. `trim_content()` crops to the ink
+(threshold 6/255, so POV-Ray's anti-aliased edges do not count) and adds a
+34–38 px top/left border back for the letter. A symmetric crop about the image
+centre was tried first and rejected: allocating the label margin on both sides
+inflates the raw panel, which lowers the shared k in the fixed-height cell, and
+the structures came out *smaller* than with no trim at all (k 0.774 vs 0.917 on
+the same set). Asymmetric is safe because the label box is small next to the
+silhouette — re-centring on the ink moved the substrate by ~5 px.

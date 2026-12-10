@@ -7,12 +7,13 @@ slab, and adsorption structure figures.
 Two rendering backends:
 
 * **ASE + POV-Ray** — Jmol/CPK spheres, orthographic, pure white background,
-  optional adsorbate–surface distance labels (numbers only, no guide lines).
+  optional adsorbate–surface distance labels (`O–Ir 1.950 Å`; no guide lines, no
+  `×N`).
 * **VESTA 3.5.x** — VESTA default style, top view along **c**, side view along
   **a** (or b) with c vertical, no orientation-axis arrows.
 
 A manifest-driven `compose.py` turns the panels into a two-row figure with
-English captions and a 300 dpi PDF.
+chemistry-keyed panel letters and a 300 dpi PDF.
 
 ## What the plugin does
 

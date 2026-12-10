@@ -9,6 +9,8 @@ Examples
   python render_ase.py POSCAR --out figs --bonds intra --side-axis a
 
 Outputs <stem>_top.png and <stem>_side.png (white background, orthographic).
+--annotate writes one box per contact: "<adsorbate>-<surface> <d> A", e.g.
+"O-Ir 1.950 A" (en dash and Å in the render).
 """
 import argparse
 import os
@@ -106,6 +108,19 @@ def radius_of(symbol):
     return 0.75 * float(covalent_radii[z])
 
 
+def min_image_dist(atoms, i, j):
+    """i-j distance with the periodic image chosen in the surface plane."""
+    dv = atoms.positions[j] - atoms.positions[i]
+    try:
+        frac = np.linalg.solve(atoms.cell[:2, :2].T, dv[:2])
+    except np.linalg.LinAlgError:
+        return float(np.linalg.norm(dv))
+    frac -= np.round(frac)
+    dv = dv.copy()
+    dv[:2] = frac @ atoms.cell[:2, :2]
+    return float(np.linalg.norm(dv))
+
+
 def anchor_index(atoms, anchor):
     syms = atoms.get_chemical_symbols()
     if anchor and anchor != 'auto':
@@ -113,30 +128,29 @@ def anchor_index(atoms, anchor):
             if s == anchor:
                 return i
         raise SystemExit(f'anchor element {anchor} not found')
-    # the lowest (smallest z) atom that is not a metal / support atom
-    cand = [i for i, s in enumerate(syms) if s in ORG]
-    if not cand:
+    surf = [i for i, s in enumerate(syms) if s not in ORG]
+    if not surf:
+        raise SystemExit('no surface (non-H/C/N/O/S) atom found; pass --anchor')
+    org = [i for i, s in enumerate(syms) if s in ORG]
+    if not org:
         raise SystemExit('no H/C/N/O/S atom found; pass --anchor')
-    return min(cand, key=lambda i: atoms.positions[i, 2])
+    # Binding atom = the organic atom CLOSEST TO THE SURFACE, not the lowest
+    # one.  In CH3OH-on-Ir one methyl H can sit lower than the O that actually
+    # bonds, and "lowest atom" then labels H-Ir instead of O-Ir.  Hydrogen is
+    # only considered when the adsorbate has no heavier atom.
+    heavy = [i for i in org if syms[i] != 'H']
+    cand = heavy or org
+    return min(cand, key=lambda i: (min(min_image_dist(atoms, i, j) for j in surf),
+                                    atoms.positions[i, 2]))
 
 
 def surface_pairs(atoms, anchor, cutoff):
     syms = atoms.get_chemical_symbols()
-    z = atoms.positions[anchor]
     out = []
     for j, s in enumerate(syms):
         if s in ORG:
             continue
-        dv = atoms.positions[j] - z
-        # minimum image in the surface plane
-        try:
-            frac = np.linalg.solve(atoms.cell[:2, :2].T, dv[:2])
-        except np.linalg.LinAlgError:
-            frac = dv[:2]
-        frac -= np.round(frac)
-        dv = dv.copy()
-        dv[:2] = frac @ atoms.cell[:2, :2]
-        d = float(np.linalg.norm(dv))
+        d = min_image_dist(atoms, anchor, j)
         if d < cutoff:
             out.append((j, d, s))
     out.sort(key=lambda x: x[1])
@@ -157,13 +171,14 @@ def intramolecular_bonds(atoms, cutoff=1.8):
     return sorted(out)
 
 
-def make_scene(atoms, rotation, width, outdir, tag, bonds, px_per_A=None):
+def make_scene(atoms, rotation, width, outdir, tag, bonds, px_per_A=None,
+               bbox_pad=1.18):
     syms = atoms.get_chemical_symbols()
     radii = np.array([radius_of(s) for s in syms])
     colors = np.array([jmol_colors[min(atomic_numbers[s], 118)]
                        for s in syms])
     pv = PlottingVariables(atoms, rotation=rotation, show_unit_cell=0,
-                           scale=1.0, radii=radii, auto_bbox_size=1.18)
+                           scale=1.0, radii=radii, auto_bbox_size=bbox_pad)
     # --width fits the content into a fixed canvas, so px/A depends on how big
     # the structure is: two structures rendered at the same --width can differ
     # by >10 % in apparent atom size.  --px-per-A pins the scale instead.
@@ -225,15 +240,19 @@ def place_label(d, text, font, target, disks, boxes, W, H, ss):
     w, h = (bb[2] - bb[0]) + 2 * pad, (bb[3] - bb[1]) + 2 * pad
     hh = h + 18 * ss
     tx, ty = target
+    # A finer ring search plus a stronger distance term: without it a boxed-in
+    # contact (space-filling spheres leave no free space next to the anchor)
+    # escaped to the far edge of the slab, where the label reads as if it
+    # belonged to a bottom-row atom.
     best = None
-    for dd in (0.9, 1.3, 1.8, 2.4, 3.0, 3.6, 4.4, 5.2):
-        for ang in range(0, 360, 45):
+    for dd in (0.9, 1.3, 1.8, 2.4, 3.0, 3.6, 4.4, 5.2, 6.2):
+        for ang in range(0, 360, 30):
             a = np.radians(ang)
             dx, dy = np.cos(a) * dd * hh, np.sin(a) * dd * hh
             box = np.array([tx + dx - w / 2, ty + dy - h / 2,
                             tx + dx + w / 2, ty + dy + h / 2])
             c = box_penalty(box, disks, boxes, 16 * ss, W, H)
-            c += 0.08 * np.hypot(dx, dy) / hh
+            c += 0.30 * np.hypot(dx, dy) / hh
             if best is None or c < best[0]:
                 best = (c, box)
     box = best[1]
@@ -281,19 +300,24 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
 
     groups = {}
     for j, dist, s in pairs:
-        groups.setdefault(round(dist, 3), []).append((j, dist, s))
+        # grouped by distance AND surface element: a carbon and an oxygen
+        # ligand can sit at the same distance from the anchor, and the pair
+        # name would then be wrong for one of them
+        groups.setdefault((round(dist, 3), s), []).append((j, dist, s))
 
-    # Distances only: no dashed guide lines and no "xN" multiplicity.  The
-    # label is dropped as close to the contact as the atom disks allow, so the
-    # number itself marks the O-Ir / N-Ir pair it belongs to.
+    # "<surface>-<adsorbate> <d>" only: no dashed guide lines, no "xN"
+    # multiplicity.  The label carries the two atom names itself, so it does
+    # not need to sit exactly on the contact to be unambiguous; it is still
+    # dropped as close to the contact as the atom disks allow.
     boxes = []
-    for key, items in groups.items():
+    for (dist_key, surf_sym), items in groups.items():
         js = [j for j, _, _ in items]
         mids = [(ac + pos[j] * ss) / 2.0 for j in js]
         target = np.mean(mids, axis=0)
         if np.hypot(*(pos[js[0]] * ss - ac)) <= 20 * ss:
             target = ac
-        text = f'{key:.3f} \N{ANGSTROM SIGN}'
+        text = (f'{syms[ai]}\N{EN DASH}{surf_sym} '
+                f'{dist_key:.3f} \N{ANGSTROM SIGN}')
         box = place_label(d, text, font, target, disks, boxes, W * ss, H * ss, ss)
         boxes.append(box)
 
@@ -341,7 +365,12 @@ def main():
         for view in args.views:
             tag = f'{f.stem}_{view}'
             pov, png = make_scene(atoms, rot[view], args.width, out, tag, bonds,
-                                  px_per_A=args.px_per_A)
+                                  px_per_A=args.px_per_A,
+                                  # an annotated panel needs white margin: with
+                                  # the default crop the label box of a buried
+                                  # contact has nowhere to go and escapes to the
+                                  # far edge of the slab
+                                  bbox_pad=1.5 if args.annotate else 1.18)
             final = out / f'{tag}.png'
             if args.annotate:
                 annotate(png, pov, atoms, final, args.anchor, args.cutoff,

@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 2
+x-version: 3
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -80,8 +80,10 @@ assembles them into a two-row figure: panels lettered (a), (b), ... and a chemis
   and the script warns when it detects a tilted c. Reorient the structure
   first (`atoms.rotate` + `atoms.cell`) instead of ignoring the warning.
 * **`--anchor O` takes the first O in the file.** On an oxide support that can
-  be a lattice O instead of the adsorbate. Use `--anchor auto` (lowest
-  H/C/N/O/S atom) or reorder the atoms so the adsorbate comes first.
+  be a lattice O instead of the adsorbate. Use `--anchor auto` (the H/C/N/O/S
+  atom closest to the surface; H only when the adsorbate has no heavier atom) —
+  *lowest atom* would pick a methyl H of CH3OH over the O that actually binds.
+  With an oxide support, name the adsorbate element explicitly.
 
 ## ASE + POV-Ray
 
@@ -103,8 +105,8 @@ python scripts/render_ase.py ./structures --out figs --annotate --px-per-A 72
 | `--views top side` | which views to write (default both) |
 | `--side-axis a\|b` | crystallographic side view (default a) |
 | `--bonds none\|intra` | no sticks (default) or intramolecular sticks |
-| `--annotate` | adsorbate–surface distance labels (bare numbers: no guide lines, no `×N`) |
-| `--anchor auto\|O\|N\|…` | auto = lowest H/C/N/O/S atom |
+| `--annotate` | adsorbate–surface distance labels, named pair + value (`O–Ir 1.950 Å`; no guide lines, no `×N`) |
+| `--anchor auto\|O\|N\|…` | auto = H/C/N/O/S atom nearest the surface (H only if no heavier adsorbate atom) |
 | `--cutoff 2.6` | anchor–metal distance cutoff, Å |
 | `--width 1800` | image width in pixels (fits the content, so px/Å varies with the structure) |
 | `--px-per-A 180` | pins pixels per Ångström instead; **use one value for every panel of a comparison figure** |
@@ -112,10 +114,15 @@ python scripts/render_ase.py ./structures --out figs --annotate --px-per-A 72
 
 The scene uses Jmol colours, per-element space-filling radii (connected
 molecule without sticks), an orthographic camera, and `finish { jmol }`.
-Annotation prints the adsorbate–surface distance to 3 decimals and nothing
-else: no guide line, no bond cylinder, no `×N` multiplicity (contacts of equal
-length share one label). The label is placed beside the contact, clear of the
-atom disks, so the number belongs to the O–Ir / N–Ir pair next to it.
+Annotation writes `<adsorbate>–<surface> <d> Å` (e.g. `O–Ir 1.950 Å`) to three
+decimals and nothing else: no guide line, no bond cylinder, no `×N`
+multiplicity (contacts of equal length and the same surface element share one
+label). The pair name is in the text, so the label does not have to sit exactly
+on the contact; it is still dropped as close to it as the atom disks allow.
+`--annotate` also enlarges the white margin around the structure (bbox padding
+1.5 instead of 1.18) — with the plain crop a labelled contact buried in
+space-filling spheres has no free space and the box escapes to the far edge of
+the slab, where it reads as if it belonged to a bottom-row atom.
 
 POV-Ray note: ASE writes a relative `.pov`/`.ini`; the script `chdir`s into the
 output directory before rendering. If you call `POVRAY` yourself, do the same.
@@ -176,9 +183,13 @@ Minimal manifest (paths relative to the manifest, or absolute):
 }
 ```
 
-**Panels carry a letter only.** Above each panel there is just `(a)`, `(b)`, …
-and nothing else. Everything a letter means is printed in a key at the bottom,
-one line per column tagged with both of its panel letters:
+**Panels carry a letter only, in the top-left corner of the picture.** The
+letter is drawn inside each panel image, a few pixels in from its top-left
+edge — not centred above the column: that is where the eye enters the panel, and
+it stays put when an image is narrower than its cell. `title` and `subtitle` are
+optional; leave them out when the manuscript caption carries that line.
+Everything a letter means is printed in a key at the bottom, one line per column
+tagged with both of its panel letters:
 
 ```
 (a, c)  CH3OH on Ir(100), O-top site — top view (along c); side view (along a).
@@ -195,11 +206,13 @@ in the label. Long entries wrap automatically; continuation lines align with
 the description.
 
 It writes `<manifest>_summary.png` and `.pdf` (300 dpi). The bottom area holds
-the letter key and nothing else — no extra grey caption line. Every panel is
-resized by **one** common factor, so render all structures with the same
-`--px-per-A` and the composite keeps that scale; `cell_width`, `top_height` and
-`side_height` are upper bounds, not exact sizes. Use ASCII text; DejaVu Sans
-covers Å, but keep captions English and short.
+the letter key and nothing else — no extra grey caption line. Each panel is
+trimmed to its ink before layout (the renderer's auto-bbox margin would make it
+float in white), leaving a small white border at the top-left for the letter.
+Every panel is resized by **one** common factor, so render all structures with
+the same `--px-per-A` and the composite keeps that scale; `cell_width`,
+`top_height` and `side_height` are upper bounds, not exact sizes. Use ASCII
+text; DejaVu Sans covers Å, but keep captions English and short.
 
 ## Files
 
