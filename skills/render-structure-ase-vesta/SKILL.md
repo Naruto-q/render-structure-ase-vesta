@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 6
+x-version: 7
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -111,6 +111,7 @@ python scripts/render_ase.py ./structures --out figs --annotate --px-per-A 72
 | `--width 1800` | image width in pixels (fits the content, so px/Å varies with the structure) |
 | `--px-per-A 180` | pins pixels per Ångström instead; **use one value for every panel of a comparison figure** |
 | `--label-size 31` | annotation font in px (31 px ≈ 7.5 pt at the 300 dpi written into the file); keep it constant across panels |
+| `--radii-scale 0.8` | multiply every radius; 1.0 = space filling. Drop it when the layer spacing is smaller than the tangent diameter (three-layer MXene) |
 
 The scene uses Jmol colours, per-element space-filling radii (connected
 molecule without sticks), an orthographic camera, and `finish { jmol }`.
@@ -136,7 +137,24 @@ the slab, where it reads as if it belonged to a bottom-row atom.
 | C, N, O | 0.77, 0.70, 0.68 | 0.45 × Bondi vdW; C–C 1.54 = 2 × 0.77 |
 | S, F, Cl, Br, I | 0.88, 0.60, 0.90, 1.00, 1.10 | 0.45 × vdW, halogens nudged up (their vdW radius is small next to a C–X bond) |
 | P, Ge | 1.07, 1.20 | network formers: covalent radius, so a phosphorene / GeP3 sheet reads as a solid (P–P 2.14 vs 2.24, Ge–P 2.27 vs 2.30); 0.45 × vdW left 0.6 Å holes |
+| Zn | 1.28 | an oxide Zn binds O (1.98 Å), not Zn; 0.75 × covalent (0.92) left a 0.3 Å hole to O 0.68 and the slab read as floating balls |
 | anything else | 0.75 × covalent | keeps metals bulky (Ir 1.06), close to the table for P/Ge |
+
+**Space filling is an idiom, not a law.** It works for a molecule on a metal
+because there is white space between the spheres. It fails for stacked slabs
+whose layer spacing is smaller than the tangent diameter: a three-layer MXene
+(Ti–Ti 2.32 Å, 2 × 1.20 Å radius) renders the layers as one grey mass, and no
+radii table fixes that — the geometry does. Use `--radii-scale 0.8` there, or
+switch to the VESTA backend, which draws small balls with sticks and keeps the
+stack readable (see `pitfalls.md`).
+
+**Adsorbate vs framework is decided by abundance, not by element class.**
+H/C/N/O/S as "the molecule" breaks as soon as the substrate contains them:
+Ti3C2 has 18 lattice carbons, ZnO(100) 64 lattice oxygens. `classify()` takes a
+species supplying ≥ 25 % of the atoms as framework, then pulls back a
+framework-species atom that carries fewer than two framework neighbours but
+does touch the adsorbate (the carbonyl O in CO-on-ZnO). This is what `--anchor
+auto`, `surface_pairs` and `--bonds intra` all use.
 
 POV-Ray note: ASE writes a relative `.pov`/`.ini`; the script `chdir`s into the
 output directory before rendering. If you call `POVRAY` yourself, do the same.

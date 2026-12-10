@@ -264,3 +264,26 @@ placement height, not a bond (C–Ge should be ~1.95). Pick entries whose anchor
 distance is chemically sane (`Pt111-H2O-O-2-1` O–Pt 2.050, `GeP3-CO-C-5-1`
 C–Ge 2.053, `bP-H2O-O-2-1` O–P 1.857) before using them in a figure — otherwise
 the number in the label is wrong even though the render is right.
+
+**The anchor distance is not enough — check the molecule itself.** Every
+`ZnO100-*` entry in the 0.8 cache is an unrelaxed placement: NH3 on ZnO(100)
+comes out with N–O 1.274 Å and NO/NO2 with N–O(lattice) 1.169/1.212 Å, i.e. the
+molecule is pushed into the lattice, and the same N also "bonds" a Zn at 2.15 Å.
+The picture renders fine and is chemically nonsense. Print the intramolecular
+distances (C–O 1.14, N–O 1.17/1.21, N–H 1.02) before trusting a file; a
+physically impossible neighbour pair is the cheapest warning that the geometry
+is a placement, not a minimum.
+
+**Three-layer slabs merge under space filling.** MXene Ti3C2 has Ti layers
+2.32 Å apart and a 1.20 Å Ti radius, so the projected diameter (2.40 Å) exceeds
+the layer spacing and the side view becomes one grey mass; the top view loses
+the hexagon because three Ti layers overlap in projection. `--radii-scale 0.8`
+separates them (0.96 Å radius, 1.9 Å diameter). Do not push the scale to fix
+one structure and then reuse it for a compact molecular slab in the same figure:
+one scale per figure, so pair MXene with something that tolerates 0.8, or use
+the VESTA backend for the layered panel.
+
+**A slab that reaches its own corner puts the panel letter on an atom.**
+`trim_content` keeps only the letter margin (38/30 px); a Pt(111) top view fills
+that corner and `(b)` was drawn straight over a sphere. The letters are now
+drawn with a 5 px white stroke, which keeps them legible on any background.

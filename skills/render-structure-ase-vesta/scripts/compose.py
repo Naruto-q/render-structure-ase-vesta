@@ -317,14 +317,18 @@ def main():
         # bottom-aligned inside the row: the substrate then sits at the same
         # height in every panel even when an adsorbate makes one crop taller
         canvas.paste(top, (tx, ty))
+        # white halo: trim_content keeps only ~30 px of padding, and a slab
+        # that reaches its own corner puts the letter straight onto an atom
         d.text((tx + 6, ty + 2), f'({letters[i]})',
-               font=fb27, fill=(25, 25, 25), anchor='la')
+               font=fb27, fill=(25, 25, 25), anchor='la',
+               stroke_width=5, stroke_fill='white')
 
         sx = cx - side.width // 2
         sy = y2 + side_row_h - side.height
         canvas.paste(side, (sx, sy))
         d.text((sx + 6, sy + 2), f'({letters[n + i]})',
-               font=fb27, fill=(25, 25, 25), anchor='la')
+               font=fb27, fill=(25, 25, 25), anchor='la',
+               stroke_width=5, stroke_fill='white')
 
     # bottom key
     d.line([(margin, key_top - 18), (W - margin, key_top - 18)],

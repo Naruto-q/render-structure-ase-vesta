@@ -77,8 +77,11 @@ def load_font(size, bold=True):
 # reads as a connected solid (P-P 2.14 vs 2.24, Ge-P 2.27 vs 2.30).
 RADII = {'H': 0.36, 'C': 0.77, 'N': 0.70, 'O': 0.68, 'S': 0.88,
          'F': 0.60, 'Cl': 0.90, 'Br': 1.00, 'I': 1.10,
-         'P': 1.07, 'Ge': 1.20}
-ORG = {'H', 'C', 'N', 'O', 'S', 'F', 'Cl', 'Br', 'I'}
+         'P': 1.07, 'Ge': 1.20,
+         # Zn in an oxide binds O (1.98 A), not another Zn: 0.75 x covalent
+         # gives 0.92 and leaves a 0.3 A gap to O 0.68, so a ZnO slab reads as
+         # floating balls.  1.28 + 0.68 = 1.96 A restores tangency.
+         'Zn': 1.28}
 
 TOP = np.eye(3)
 # Rotation matrices are read by COLUMN: column 0 is the screen x axis,
@@ -119,16 +122,21 @@ def read_structure(path):
     raise SystemExit(f'cannot read {path}: {last}')
 
 
-def radius_of(symbol):
+def radius_of(symbol, scale=1.0):
     """Drawing radius in A.  Unknown elements fall back to 0.75 x covalent,
     which lands close to the tabulated 0.45 x vdW values (P 0.80 vs 0.81,
-    Ge 0.90 vs 0.95) and keeps metals bulky (Ir 1.06), as a slab should look."""
-    if symbol in RADII:
-        return RADII[symbol]
-    z = atomic_numbers.get(symbol)
-    if z is None:
-        return 0.8
-    return 0.75 * float(covalent_radii[z])
+    Ge 0.90 vs 0.95) and keeps metals bulky (Ir 1.06), as a slab should look.
+
+    `scale` multiplies every radius; it exists for stacked slabs whose layer
+    spacing is smaller than the tangent diameter (MXene: Ti 1.20 A r, three Ti
+    layers 2.32 A apart), where full space-filling merges the layers into one
+    mass.  Scale is uniform, so relative sizes stay correct.
+    """
+    base = RADII.get(symbol)
+    if base is None:
+        z = atomic_numbers.get(symbol)
+        base = 0.8 if z is None else 0.75 * float(covalent_radii[z])
+    return base * scale
 
 
 def min_image_dist(atoms, i, j):
@@ -144,50 +152,83 @@ def min_image_dist(atoms, i, j):
     return float(np.linalg.norm(dv))
 
 
-def anchor_index(atoms, anchor):
+def classify(atoms):
+    """Split into (adsorbate, framework) index arrays.
+
+    Element classes alone cannot do this: H/C/N/O/S as "adsorbate" breaks the
+    moment the substrate contains them.  Ti3C2 MXene carries 18 lattice
+    carbons, ZnO(100) carries 64 lattice oxygens, and `--anchor auto` happily
+    anchored on one of those.  Abundance is the discriminator that survives
+    both cases: a species contributing at least a quarter of the atoms is
+    framework, everything else belongs to the molecule.
+
+    Abundance alone is not enough either: CO on ZnO shares O with the lattice,
+    so the molecule's oxygen is counted as framework and its C-O bond vanishes.
+    Second pass: a framework-species atom that carries fewer than two framework
+    neighbours but does touch the adsorbate is part of the molecule (lattice O
+    has four Zn, carbonyl O has none).
+    """
+    syms = atoms.get_chemical_symbols()
+    uniq, counts = np.unique(syms, return_counts=True)
+    frame_species = {s for s, c in zip(uniq, counts) if c >= 0.25 * len(syms)}
+    is_ads = ~np.isin(syms, sorted(frame_species))
+    # second pass, framework-species atoms only (lattice O, lattice C)
+    for i in np.where(~is_ads)[0]:
+        zi = atomic_numbers[syms[i]]
+        n_frame = n_ads = 0
+        for j in range(len(atoms)):
+            if j == i:
+                continue
+            cut = 1.15 * (covalent_radii[zi]
+                          + covalent_radii[atomic_numbers[syms[j]]])
+            if min_image_dist(atoms, i, j) < cut:
+                if is_ads[j]:
+                    n_ads += 1
+                else:
+                    n_frame += 1
+        if n_ads and n_frame < 2:
+            is_ads[i] = True
+    return np.where(is_ads)[0], np.where(~is_ads)[0]
+
+
+def anchor_index(atoms, anchor, ads, frame):
     syms = atoms.get_chemical_symbols()
     if anchor and anchor != 'auto':
-        for i, s in enumerate(syms):
-            if s == anchor:
+        for i in ads:
+            if syms[i] == anchor:
                 return i
-        raise SystemExit(f'anchor element {anchor} not found')
-    surf = [i for i, s in enumerate(syms) if s not in ORG]
-    if not surf:
-        raise SystemExit('no surface (non-H/C/N/O/S) atom found; pass --anchor')
-    org = [i for i, s in enumerate(syms) if s in ORG]
-    if not org:
-        raise SystemExit('no H/C/N/O/S atom found; pass --anchor')
-    # Binding atom = the organic atom CLOSEST TO THE SURFACE, not the lowest
+        raise SystemExit(f'anchor element {anchor} not found in the adsorbate')
+    if not len(frame):
+        raise SystemExit('no framework atoms; pass --anchor')
+    if not len(ads):
+        raise SystemExit('no adsorbate atoms (every species is framework); '
+                         'pass --anchor')
+    # Binding atom = the adsorbate atom CLOSEST TO THE SURFACE, not the lowest
     # one.  In CH3OH-on-Ir one methyl H can sit lower than the O that actually
     # bonds, and "lowest atom" then labels H-Ir instead of O-Ir.  Hydrogen is
     # only considered when the adsorbate has no heavier atom.
-    heavy = [i for i in org if syms[i] != 'H']
-    cand = heavy or org
-    return min(cand, key=lambda i: (min(min_image_dist(atoms, i, j) for j in surf),
+    heavy = [i for i in ads if syms[i] != 'H']
+    cand = heavy or list(ads)
+    return min(cand, key=lambda i: (min(min_image_dist(atoms, i, j) for j in frame),
                                     atoms.positions[i, 2]))
 
 
-def surface_pairs(atoms, anchor, cutoff):
+def surface_pairs(atoms, anchor, cutoff, frame):
     syms = atoms.get_chemical_symbols()
     out = []
-    for j, s in enumerate(syms):
-        if s in ORG:
-            continue
+    for j in frame:
         d = min_image_dist(atoms, anchor, j)
         if d < cutoff:
-            out.append((j, d, s))
+            out.append((j, d, syms[j]))
     out.sort(key=lambda x: x[1])
     return out
 
 
-def intramolecular_bonds(atoms, cutoff=1.8):
-    syms = atoms.get_chemical_symbols()
+def intramolecular_bonds(atoms, ads, cutoff=1.8):
     out = set()
-    for a in range(len(atoms)):
-        if syms[a] not in ORG:
-            continue
-        for b in range(a + 1, len(atoms)):
-            if syms[b] not in ORG:
+    for a in ads:
+        for b in ads:
+            if b <= a:
                 continue
             if atoms.get_distance(a, b, mic=True) < cutoff:
                 out.add((a, b))
@@ -195,9 +236,9 @@ def intramolecular_bonds(atoms, cutoff=1.8):
 
 
 def make_scene(atoms, rotation, width, outdir, tag, bonds, px_per_A=None,
-               bbox_pad=1.18):
+               bbox_pad=1.18, radii_scale=1.0):
     syms = atoms.get_chemical_symbols()
-    radii = np.array([radius_of(s) for s in syms])
+    radii = np.array([radius_of(s, radii_scale) for s in syms])
     colors = np.array([jmol_colors[min(atomic_numbers[s], 118)]
                        for s in syms])
     pv = PlottingVariables(atoms, rotation=rotation, show_unit_cell=0,
@@ -288,7 +329,7 @@ def place_label(d, text, font, target, disks, boxes, W, H, ss):
 
 
 def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
-             label_size=None):
+             label_size=None, radii_scale=1.0):
     base = Image.open(png).convert('RGB')
     W, H = base.size
     ov = Image.new('RGBA', (W * ss, H * ss), (0, 0, 0, 0))
@@ -303,7 +344,7 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
     syms = atoms.get_chemical_symbols()
     pos = project(pov)
     scale = pov.canvas_width / pov.image_width
-    rpx = np.array([radius_of(s) for s in syms]) * scale
+    rpx = np.array([radius_of(s, radii_scale) for s in syms]) * scale
     # weight 2.0, not 1.0: with 1.0 a label may still straddle a big sphere rim
     # (one contact of a network solid is cheap next to the distance term), which
     # reads as a box pasted over an atom.  The X atoms and their bonded surface
@@ -311,8 +352,9 @@ def annotate(png, pov, atoms, out_png, anchor='auto', cutoff=2.6, ss=2,
     disks = [(pos[i, 0] * ss, pos[i, 1] * ss, (rpx[i] + 6) * ss, 2.0)
              for i in range(len(atoms))]
 
-    ai = anchor_index(atoms, anchor)
-    pairs = surface_pairs(atoms, ai, cutoff)
+    ads, frame = classify(atoms)
+    ai = anchor_index(atoms, anchor, ads, frame)
+    pairs = surface_pairs(atoms, ai, cutoff, frame)
     if not pairs:
         print(f'  warning: no {syms[ai]}-surface bond within {cutoff} A')
         base.save(out_png, dpi=(300, 300))
@@ -374,6 +416,10 @@ def main():
                     help='pixels per Angstrom; overrides --width and keeps every '
                          'structure at the same scale (use one value for all '
                          'panels of a comparison figure, e.g. 180)')
+    ap.add_argument('--radii-scale', type=float, default=1.0,
+                    help='multiply every drawing radius (1.0 = space filling); '
+                         'drop to ~0.85 when layer spacing is smaller than the '
+                         'tangent diameter, e.g. a three-layer MXene slab')
     ap.add_argument('--label-size', type=int, default=31,
                     help='annotation font size in px (31 px at the 300 dpi the '
                          'script writes is about 7.5 pt; keep one value for every '
@@ -390,12 +436,16 @@ def main():
 
     for f in files:
         atoms = read_structure(f)
-        print(f'{f.name}: {atoms.get_chemical_formula()}')
-        bonds = intramolecular_bonds(atoms) if args.bonds == 'intra' else []
+        ads, frame = classify(atoms)
+        print(f'{f.name}: {atoms.get_chemical_formula()} '
+              f'({len(ads)} adsorbate / {len(frame)} framework)')
+        bonds = (intramolecular_bonds(atoms, ads)
+                 if args.bonds == 'intra' else [])
         for view in args.views:
             tag = f'{f.stem}_{view}'
             pov, png = make_scene(atoms, rot[view], args.width, out, tag, bonds,
                                   px_per_A=args.px_per_A,
+                                  radii_scale=args.radii_scale,
                                   # an annotated panel needs white margin: with
                                   # the default crop the label box of a buried
                                   # contact has nowhere to go and escapes to the
@@ -404,7 +454,8 @@ def main():
             final = out / f'{tag}.png'
             if args.annotate:
                 annotate(png, pov, atoms, final, args.anchor, args.cutoff,
-                         label_size=args.label_size)
+                         label_size=args.label_size,
+                         radii_scale=args.radii_scale)
             else:
                 Image.open(png).convert('RGB').save(final, dpi=(300, 300))
                 print('  ', final)
