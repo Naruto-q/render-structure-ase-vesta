@@ -1,6 +1,6 @@
 {
   "title": "Adsorption structures of CH3OH and NH2 on Ir",
-  "subtitle": "Jmol/CPK spheres, ASE + POV-Ray. Labels give the anchoring O/N–Ir distance.",
+  "subtitle": "Jmol/CPK spheres, ASE + POV-Ray. Labels name the pair and its distance, e.g. O-Ir 1.950 Å.",
   "top_suffix": "top view (along c)",
   "side_suffix": "side view (along a)",
   "columns": [
