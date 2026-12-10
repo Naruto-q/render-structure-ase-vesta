@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 7
+x-version: 8
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -104,7 +104,7 @@ python scripts/render_ase.py ./structures --out figs --annotate --px-per-A 72
 |---|---|
 | `--views top side` | which views to write (default both) |
 | `--side-axis a\|b` | crystallographic side view (default a) |
-| `--bonds none\|intra` | no sticks (default) or intramolecular sticks |
+| `--bonds none\|intra` | no sticks (default) or intramolecular sticks. The bond test is per element pair (1.25 × covalent radii sum), not one global cutoff — a flat 1.8 Å threshold bonds the 1.64 Å H···H contact of NH₃ and draws a triangle of H–H sticks |
 | `--annotate` | adsorbate–surface distance labels, named pair + value (`O–Ir 1.950 Å`; no guide lines, no `×N`) |
 | `--anchor auto\|O\|N\|…` | auto = H/C/N/O/S atom nearest the surface (H only if no heavier adsorbate atom) |
 | `--cutoff 2.6` | anchor–metal distance cutoff, Å |

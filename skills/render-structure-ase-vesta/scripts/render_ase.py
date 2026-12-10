@@ -224,13 +224,35 @@ def surface_pairs(atoms, anchor, cutoff, frame):
     return out
 
 
-def intramolecular_bonds(atoms, ads, cutoff=1.8):
+def bond_cutoff(sa, sb):
+    """Pair-specific bonding threshold: 1.25 x the covalent radii sum.
+
+    A flat 1.8 A threshold bonds any two atoms of a small molecule.  In NH3 the
+    H...H contact is 1.64 A, so all three hydrogens were joined by sticks --
+    and because the two front H sit on opposite sides, one stick ran straight
+    across the nitrogen sphere and ammonia read as a triangle.  Scaling by the
+    radii keeps the real bonds (N-H 1.02 vs cut 1.28, C-H 1.09 vs 1.34, O-H
+    0.96 vs 1.21, C-C 1.54 vs 1.90, N-O 1.21 vs 1.71) while rejecting H...H
+    (1.64 vs 0.78).  H2 itself (0.74 A) still bonds.
+    """
+    za = atomic_numbers.get(sa)
+    zb = atomic_numbers.get(sb)
+    if za is None or zb is None:
+        return 1.8
+    return 1.25 * float(covalent_radii[za] + covalent_radii[zb])
+
+
+def intramolecular_bonds(atoms, ads, cutoff=None):
+    """Sticks inside the adsorbate.  `cutoff` is an explicit override in A;
+    left as None every pair uses its own covalent-radii threshold."""
+    syms = atoms.get_chemical_symbols()
     out = set()
     for a in ads:
         for b in ads:
             if b <= a:
                 continue
-            if atoms.get_distance(a, b, mic=True) < cutoff:
+            cut = cutoff if cutoff is not None else bond_cutoff(syms[a], syms[b])
+            if atoms.get_distance(a, b, mic=True) < cut:
                 out.add((a, b))
     return sorted(out)
 

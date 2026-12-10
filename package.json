@@ -1,6 +1,6 @@
 {
   "name": "render-structure-ase-vesta",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "DSH plugin: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style)",
   "license": "MIT",
   "type": "module",

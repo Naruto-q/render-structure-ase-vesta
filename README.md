@@ -47,7 +47,7 @@ From the release tarball (npm installs it globally, then the plugin manager
 finds the package by name):
 
 ```bash
-npm install -g https://github.com/Naruto-q/render-structure-ase-vesta/releases/download/v1.1.6/render-structure-ase-vesta-1.1.6.tgz
+npm install -g https://github.com/Naruto-q/render-structure-ase-vesta/releases/download/v1.1.7/render-structure-ase-vesta-1.1.7.tgz
 dsh plugin --profile <your-profile> add render-structure-ase-vesta
 ```
 

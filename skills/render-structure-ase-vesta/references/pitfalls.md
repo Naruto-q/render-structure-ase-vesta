@@ -287,3 +287,24 @@ the VESTA backend for the layered panel.
 `trim_content` keeps only the letter margin (38/30 px); a Pt(111) top view fills
 that corner and `(b)` was drawn straight over a sphere. The letters are now
 drawn with a 5 px white stroke, which keeps them legible on any background.
+
+**One global bond cutoff invents bonds.** `--bonds intra` used to test every
+adsorbate pair against 1.8 A. In NH3 the H...H contact is 1.64 A, so all three
+hydrogens were joined by sticks, and since two of them sit on opposite sides of
+the nitrogen, one stick ran straight across the N sphere: ammonia read as a
+blue ball with a bar through it. The threshold is now pair-specific,
+1.25 x the covalent radii sum, which keeps the real bonds and rejects the
+contact pairs:
+
+| pair | typical length | cutoff |
+|---|---|---|
+| N-H | 1.02 | 1.28 |
+| C-H | 1.09 | 1.34 |
+| O-H | 0.96 | 1.21 |
+| C-C | 1.54 | 1.90 |
+| N-O | 1.21 | 1.71 |
+| H...H | 1.64 | 0.78 |
+
+H2 (0.74 A) is still bonded, so the rule does not simply forbid H-H; it only
+refuses the through-space contact. VESTA's own bond search never had this
+problem, which is why only the ASE panel showed the triangle.
