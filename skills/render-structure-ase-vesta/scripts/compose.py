@@ -26,11 +26,16 @@ The manifest is JSON:
              "top_height": 560, "side_height": 760}
 }
 
+The element legend is a vertical stack in the bottom-right corner: swatch and
+symbol on one row per element, bottom-aligned inside the key area.  The key text
+is wrapped short enough to leave that column empty, so neither ever collides.
+
 Writes <stem>.png and <stem>.pdf (300 dpi).
 """
 import argparse
 import json
 import os
+import re
 import string
 from pathlib import Path
 
@@ -87,6 +92,55 @@ def trim_content(img, pad=10, pad_left=None, pad_top=None):
     canvas = Image.new('RGB', (out.width + pl + pad, out.height + pt + pad), 'white')
     canvas.paste(out, (pl, pt))
     return canvas
+
+
+FORMULA = re.compile(r'(?<![A-Za-z0-9])'
+                     r'((?:[A-Z][a-z]?\d*)+(?:\([0-9A-Za-z]+\))?)'
+                     r'(?![A-Za-z0-9])')
+
+
+def chem_runs(text):
+    """Split text into (segment, is_subscript) runs for chemical formulae.
+
+    A digit that belongs to a formula is a subscript (CH3OH -> CH<sub>3</sub>OH,
+    Ti3C2 -> Ti<sub>3</sub>C<sub>2</sub>), but the numbers of a facet index stay
+    on the baseline: Ir(100), Pd(111). Digits in ordinary prose ("2.05 A",
+    "0.25 ML") are left alone because the token does not start with an element
+    symbol.
+    """
+    runs, pos = [], 0
+    for m in FORMULA.finditer(text):
+        tok = m.group(1)
+        if not any(ch.isdigit() for ch in tok):
+            continue
+        runs.append((text[pos:m.start()], False))
+        buf, depth = '', 0
+        for ch in tok:
+            if ch == '(':
+                depth += 1
+            elif ch == ')':
+                depth -= 1
+            if ch.isdigit() and depth == 0:
+                if buf:
+                    runs.append((buf, False))
+                    buf = ''
+                runs.append((ch, True))
+            else:
+                buf += ch
+        if buf:
+            runs.append((buf, False))
+        pos = m.end()
+    runs.append((text[pos:], False))
+    return [(t, s) for t, s in runs if t]
+
+
+def rich_text(d, x, y, text, font, sub_font, fill, sub_dy):
+    """Draw `text` with formula digits as subscripts; returns the end x."""
+    for seg, sub in chem_runs(text):
+        f = sub_font if sub else font
+        d.text((x, y + (sub_dy if sub else 0)), seg, font=f, fill=fill)
+        x += d.textlength(seg, font=f)
+    return x
 
 
 def wrap(text, font, max_w, probe):
@@ -159,22 +213,36 @@ def main():
     fb27 = load_font(27, bold=True)
     fr29 = load_font(29)
     fr26 = load_font(26)
+    sub26 = load_font(18)     # formula subscripts, key text
+    sub29 = load_font(20)     # formula subscripts, subtitle / legend
+    sub50 = load_font(34)     # formula subscripts, title
     probe = ImageDraw.Draw(Image.new('RGB', (1, 1)))
 
-    # The panels carry only a letter.  What each letter stands for is spelled
-    # out in the key at the bottom, one entry per column tagged with both of its
-    # panel letters.  `label` must be the chemistry (substrate facet, adsorbate,
-    # adsorption site), never the input file name.
+    # Legend geometry first: it is a vertical stack above the rule, at the right
+    # edge, so the band it needs is subtracted from the figure height.
+    legend = m.get('legend') or {}
+    l_items = list(legend)
+    L_SW = 28           # swatch diameter
+    L_GAP = 14          # swatch -> symbol
+    L_ROW = 42          # one element per row
+    if l_items:
+        l_text_w = max(probe.textbbox((0, 0), lab, font=fr29)[2] for lab in l_items)
+        legend_w = L_SW + L_GAP + l_text_w
+        legend_h = len(l_items) * L_ROW
+    else:
+        legend_w = legend_h = 0
+
     pairs = [f'({letters[i]}, {letters[n + i]})' for i in range(n)]
     indent = max(probe.textbbox((0, 0), p, font=fb27)[2] for p in pairs) + 14
     key = []
+    key_w = W - 2 * margin - indent
     for i, col in enumerate(cols):
         desc = (col.get('label') or '').strip()
         if not desc:
             raise SystemExit(f'{mf.name}: column {i} has no "label"; the bottom '
                              'key needs a description (chemistry, not a file name)')
         text = f'{desc} \u2014 {top_suffix}; {side_suffix}.'
-        for k, ln in enumerate(wrap(text, fr26, W - 2 * margin - indent, probe)):
+        for k, ln in enumerate(wrap(text, fr26, key_w, probe)):
             key.append((pairs[i] if k == 0 else '', ln))
 
     imgs = [(trim_content(Image.open(base / col['top']).convert('RGB'),
@@ -205,48 +273,36 @@ def main():
     top_row_h = max(t.height for t, _ in resized)
     side_row_h = max(s.height for _, s in resized)
 
-    legend = m.get('legend') or {}
-    # Panel letters live inside the pictures, so only the title row needs height.
-    y1 = 250 if (title or subtitle) else 120
+    # Panel letters live inside the pictures and the legend sits above the rule,
+    # so the top strip only has to hold a title/subtitle when there is one.
+    y1 = 250 if (title or subtitle) else 60
     y2 = y1 + top_row_h + 64
     key_lh = 40
-    key_top = y2 + side_row_h + 26
-    H = key_top + len(key) * key_lh + 26
+    side_bottom = y2 + side_row_h
+    # A band between the bottom row and the rule holds the legend stack, so the
+    # swatches never sit inside the letter-key text block.
+    rule_y = side_bottom + 26 + (legend_h + 18 if l_items else 0)
+    key_top = rule_y + 28
+    H = key_top + len(key) * key_lh + 20
 
     canvas = Image.new('RGB', (W, H), 'white')
     d = ImageDraw.Draw(canvas)
 
     if title:
-        d.text((margin, 42), title, font=fb50, fill=(20, 20, 20))
+        rich_text(d, margin, 42, title, fb50, sub50, (20, 20, 20), 14)
     if subtitle:
-        d.text((margin, 112), subtitle, font=fr29, fill=(95, 95, 95))
+        rich_text(d, margin, 112, subtitle, fr29, sub29, (95, 95, 95), 8)
 
-    if legend:
-        items = list(legend)
-        widths = []
-        for lab in items:
-            bb = d.textbbox((0, 0), lab, font=fr29)
-            widths.append(44 + (bb[2] - bb[0]))
-        x = W - margin - sum(widths) - 20 * (len(items) - 1)
-        # With a title/subtitle the legend sits on the subtitle line.  Without
-        # one it moves up into the empty strip above the first row.
-        y = 96 if (title or subtitle) else 30
-        text_right = 0
-        if title:
-            text_right = max(text_right,
-                             margin + d.textbbox((0, 0), title, font=fb50)[2] + 40)
-        if subtitle:
-            text_right = max(text_right,
-                             margin + d.textbbox((0, 0), subtitle, font=fr29)[2] + 40)
-        if text_right > x:
-            y = y1 - 100 if y1 > 200 else y + 54
-        for lab, wi in zip(items, widths):
-            r = 14
-            c = tuple(legend[lab])
-            d.ellipse([x, y, x + 2 * r, y + 2 * r], fill=c,
+    if l_items:
+        # vertical stack, right edge, bottom-aligned to the rule
+        lx = W - margin - legend_w
+        ly = rule_y - 12 - legend_h
+        for j, lab in enumerate(l_items):
+            y = ly + j * L_ROW
+            d.ellipse([lx, y, lx + L_SW, y + L_SW], fill=tuple(legend[lab]),
                       outline=(70, 70, 70), width=2)
-            d.text((x + 2 * r + 12, y - 5), lab, font=fr29, fill=(40, 40, 40))
-            x += wi + 20
+            d.text((lx + L_SW + L_GAP, y + L_SW // 2), lab, font=fr29,
+                   fill=(40, 40, 40), anchor='lm')
 
     for i, (top, side) in enumerate(resized):
         x0 = margin + i * (cell_w + gap)
@@ -281,7 +337,7 @@ def main():
             x += indent
         else:
             x += indent      # continuation lines align with the description
-        d.text((x, y), ln, font=fr26, fill=(60, 60, 60))
+        rich_text(d, x, y, ln, fr26, sub26, (60, 60, 60), 7)
         y += key_lh
 
     stem = Path(args.out) if args.out else (base / (mf.stem + '_summary.png'))

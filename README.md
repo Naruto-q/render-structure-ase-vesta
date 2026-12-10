@@ -13,7 +13,11 @@ Two rendering backends:
   **a** (or b) with c vertical, no orientation-axis arrows.
 
 A manifest-driven `compose.py` turns the panels into a two-row figure with
-chemistry-keyed panel letters and a 300 dpi PDF.
+chemistry-keyed panel letters and a 300 dpi PDF. The bottom carries the letter
+key under a thin rule; the element legend is a vertical stack above that rule on
+the right, and formula digits in the key are set as subscripts automatically
+(`CH3OH` → CH₃OH, `Ti3C2` → Ti₃C₂) while facet indices keep the baseline
+(`Ir(100)`, `Pd(111)`).
 
 ## What the plugin does
 
@@ -43,7 +47,7 @@ From the release tarball (npm installs it globally, then the plugin manager
 finds the package by name):
 
 ```bash
-npm install -g https://github.com/Naruto-q/render-structure-ase-vesta/releases/download/v1.1.3/render-structure-ase-vesta-1.1.3.tgz
+npm install -g https://github.com/Naruto-q/render-structure-ase-vesta/releases/download/v1.1.4/render-structure-ase-vesta-1.1.4.tgz
 dsh plugin --profile <your-profile> add render-structure-ase-vesta
 ```
 

@@ -184,10 +184,25 @@ text.
 each image, `(a)` sits over the cell rather than the panel: with a narrow image
 and a wide cell it drifts away from the structure, and when the column widths
 differ the letters stop looking like a set. They are now drawn inside each panel
-at its top-left corner (drawn after the paste, so they land on top). That made
-two layout adjustments necessary: the row gap shrank from 110 px (it existed to
-hold the letter row) to 64 px, and the legend, which used to sit on the subtitle
-line, moves up to its own strip when a manifest has no title/subtitle.
+at its top-left corner (drawn after the paste, so they land on top), and the row
+gap shrank from 110 px (it existed only to hold the letter row) to 64 px.
+
+**The element legend belongs above the rule, not in the key block.** A
+horizontal legend on the title/subtitle line collided with a long title, then a
+vertical one in the bottom-right corner of the key block competed with the key
+text for the same width (the key had to be wrapped short to keep the column
+free, which broke a two-line key into four). It is now a vertical stack,
+right-aligned, in a band reserved between the bottom row and the rule: it reads
+as part of the figure, the key uses the full width, and neither can collide
+whatever the number of elements or key lines.
+
+**Formula digits are subscripts; facet indices are not.** `compose.py` splits
+the key text into runs: a token that is a sequence of element symbols plus
+digits (`CH3OH`, `Ti3C2`, `H2O`) gets its digits set as subscripts in a smaller
+font, while digits inside parentheses (`Ir(100)`, `Pd(111)`) and numbers that do
+not start with an element symbol (`2.039 Å`, `0.25 ML`) stay on the baseline.
+Wrapping still measures the full-size font, so a subscript never pushes a line
+past the margin.
 
 **Trim the auto-bbox margin, but not symmetrically.** Each render carries
 `auto_bbox_size` white margin; in a composite the panel then floats in white and

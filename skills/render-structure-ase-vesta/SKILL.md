@@ -1,6 +1,6 @@
 ---
 name: render-structure-ase-vesta
-x-version: 4
+x-version: 5
 description: Structure Rendering by ASE or VESTA — publication-quality crystal, surface, slab, and adsorption structure figures with ASE + POV-Ray (Jmol/CPK) or VESTA (default style), including top view along c, side view along a or b, white background, optional adsorbate–surface distance labels, and multi-panel composites with a letter key.
 whenToUse: The user asks for structure renderings, POSCAR/CIF figures, slab top/side views, Jmol/CPK or VESTA style, adsorbate-surface bond distances, or a combined figure panel.
 metadata:
@@ -220,7 +220,14 @@ in the label. Long entries wrap automatically; continuation lines align with
 the description.
 
 It writes `<manifest>_summary.png` and `.pdf` (300 dpi). The bottom area holds
-the letter key and nothing else — no extra grey caption line. Each panel is
+the letter key below a thin rule and nothing else — no extra grey caption line
+and no distance numbers in the panels. The **element legend is a vertical
+stack** (one swatch-and-symbol row per element) right-aligned **above that
+rule**, so it reads as part of the figure and never lands in the key text.
+Formula digits in the key are set as **subscripts** automatically — `CH3OH`
+prints as CH₃OH, `Ti3C2` as Ti₃C₂ — while facet indices keep the baseline
+(`Ir(100)`, `Pd(111)`) and prose numbers are untouched (`2.039 Å`); no markup is
+needed in the manifest. Each panel is
 trimmed to its ink before layout (the renderer's auto-bbox margin would make it
 float in white), leaving a small white border at the top-left for the letter.
 Every panel is resized by **one** common factor, so render all structures with
