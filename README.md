@@ -18,13 +18,13 @@ captions and a 300 dpi PDF.
 The skill is a plain folder (`SKILL.md` + `scripts/` + `references/` +
 `examples/`). To use it:
 
-1. Copy or unzip `structure-figures/` into the agent's skills directory, or
+1. Copy or unzip `render-structure-ase-vesta/` into the agent's skills directory, or
    keep it anywhere and point the agent at `SKILL.md`.
 2. Make sure the requirements below are available.
 3. Ask for a structure figure; the agent should load `SKILL.md` and follow it.
 
 DSH users can drop the folder next to their other skills, or package it as a
-plugin (`skills/structure-figures/SKILL.md` inside the plugin).
+plugin (`skills/render-structure-ase-vesta/SKILL.md` inside the plugin).
 
 ## Requirements
 
